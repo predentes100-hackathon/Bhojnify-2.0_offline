@@ -100,7 +100,7 @@ fun AttendanceScreen(navController: NavController, viewModel: MessViewModel) {
             .padding(horizontal = 16.dp)
     ) {
         Header(
-            eyebrow = viewModel.t("attendanceRegister"),
+            eyebrow = "${viewModel.t("attendanceRegister")}  •  ${viewModel.t("today")}",
             title = viewModel.t("attendance"),
             subtitle = viewModel.t("attendanceDerivedSubtitle")
         )

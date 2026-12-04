@@ -1,7 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<testsuite name="com.bhojnify.core.service.ReportCalculatorTest" tests="1" skipped="0" failures="0" errors="0" timestamp="2026-10-06T20:09:27" hostname="BOOK-UAR34K7PJL" time="0.02">
+<testsuite name="com.bhojnify.core.service.ReportCalculatorTest" tests="5" skipped="0" failures="0" errors="0" timestamp="2026-12-04T17:51:30" hostname="BOOK-UAR34K7PJL" time="0.024">
   <properties/>
-  <testcase name="test financial report metrics calculation()" classname="com.bhojnify.core.service.ReportCalculatorTest" time="0.02"/>
+  <testcase name="test financial report metrics calculation()" classname="com.bhojnify.core.service.ReportCalculatorTest" time="0.011"/>
+  <testcase name="test calculateForMonth filters by calendar year and month()" classname="com.bhojnify.core.service.ReportCalculatorTest" time="0.004"/>
+  <testcase name="test empty month handling with zero transactions()" classname="com.bhojnify.core.service.ReportCalculatorTest" time="0.002"/>
+  <testcase name="test operating deficit when expenses exceed revenue()" classname="com.bhojnify.core.service.ReportCalculatorTest" time="0.001"/>
+  <testcase name="test MoM revenue growth calculation edge cases()" classname="com.bhojnify.core.service.ReportCalculatorTest" time="0.001"/>
   <system-out><![CDATA[]]></system-out>
   <system-err><![CDATA[]]></system-err>
 </testsuite>

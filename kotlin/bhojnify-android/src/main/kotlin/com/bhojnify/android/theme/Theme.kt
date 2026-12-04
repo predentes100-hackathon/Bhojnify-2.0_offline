@@ -8,6 +8,16 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.unit.dp
+
+enum class ThemeMode {
+    SYSTEM, LIGHT, DARK;
+
+    companion object {
+        fun fromStored(value: String?): ThemeMode = entries.firstOrNull { it.name == value } ?: SYSTEM
+    }
+}
 
 data class BhojnifyColors(
     val primary: Color,
@@ -51,11 +61,17 @@ val LocalBhojnifyColors = staticCompositionLocalOf {
 
 @Composable
 fun BhojnifyTheme(
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean? = null,
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
     dynamicColor: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    val customColors = if (darkTheme) {
+    val resolvedDarkTheme = darkTheme ?: when (themeMode) {
+        ThemeMode.SYSTEM -> isSystemInDarkTheme()
+        ThemeMode.LIGHT -> false
+        ThemeMode.DARK -> true
+    }
+    val customColors = if (resolvedDarkTheme) {
         BhojnifyColors(
             primary = PrimaryDark,
             primaryForeground = PrimaryForegroundDark,
@@ -98,9 +114,9 @@ fun BhojnifyTheme(
     val context = LocalContext.current
     val materialColorScheme = when {
         dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            if (resolvedDarkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
         }
-        darkTheme -> darkColorScheme(
+        resolvedDarkTheme -> darkColorScheme(
             primary = customColors.primary,
             onPrimary = customColors.primaryForeground,
             primaryContainer = customColors.secondary,
@@ -156,6 +172,13 @@ fun BhojnifyTheme(
         MaterialTheme(
             colorScheme = materialColorScheme,
             typography = Typography,
+            shapes = Shapes(
+                extraSmall = RoundedCornerShape(8.dp),
+                small = RoundedCornerShape(12.dp),
+                medium = RoundedCornerShape(16.dp),
+                large = RoundedCornerShape(22.dp),
+                extraLarge = RoundedCornerShape(28.dp)
+            ),
             content = content
         )
     }

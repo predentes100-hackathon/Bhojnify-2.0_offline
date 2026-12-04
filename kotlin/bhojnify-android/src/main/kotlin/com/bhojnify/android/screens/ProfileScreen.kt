@@ -19,6 +19,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,13 +38,19 @@ import androidx.navigation.NavController
 import com.bhojnify.android.components.*
 import com.bhojnify.android.navigation.Routes
 import com.bhojnify.android.theme.BhojnifyTheme
+import com.bhojnify.android.theme.ThemeMode
 import com.bhojnify.android.viewmodel.MessViewModel
 import com.bhojnify.core.i18n.Language
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 @Composable
-fun ProfileScreen(navController: NavController, viewModel: MessViewModel) {
+fun ProfileScreen(
+    navController: NavController,
+    viewModel: MessViewModel,
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    onThemeModeChange: (ThemeMode) -> Unit = {}
+) {
     val colors = BhojnifyTheme.colors
     val state by viewModel.state.collectAsStateWithLifecycle()
     val clipboardManager = LocalClipboardManager.current
@@ -53,6 +63,10 @@ fun ProfileScreen(navController: NavController, viewModel: MessViewModel) {
     var privacy by remember(policies.privacy) { mutableStateOf(policies.privacy) }
     var maxPlanValidity by remember(policies.maxPlanValidityDays) { mutableStateOf(policies.maxPlanValidityDays.toString()) }
     var maxLeaveDays by remember(policies.maxLeaveDays) { mutableStateOf(policies.maxLeaveDays.toString()) }
+    var auditPassword by remember { mutableStateOf("") }
+    var auditUnlock by remember { mutableStateOf("") }
+    var auditUnlocked by remember { mutableStateOf(false) }
+    var showAuditPasswordDialog by remember { mutableStateOf(false) }
 
     val initials = if (profile.name.isNotEmpty()) {
         profile.name.split(" ").mapNotNull { it.firstOrNull()?.toString() }.take(2).joinToString("").uppercase()
@@ -112,41 +126,6 @@ fun ProfileScreen(navController: NavController, viewModel: MessViewModel) {
                 )
             }
             Badge(label = viewModel.t("owner"), tone = BadgeTone.GREEN)
-        }
-
-        SectionHeading(title = viewModel.t("ownerShortcuts"))
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(19.dp))
-                .border(1.dp, colors.border, RoundedCornerShape(19.dp))
-                .background(colors.card)
-                .padding(horizontal = 14.dp)
-        ) {
-            RowItem(
-                icon = Icons.Default.GridOn,
-                title = viewModel.t("operationsPanel"),
-                detail = viewModel.t("operationsDetail"),
-                onClick = { navController.navigate(Routes.ADMIN) }
-            )
-            RowItem(
-                icon = Icons.Default.Inventory,
-                title = viewModel.t("inventoryLedger"),
-                detail = viewModel.t("inventoryDetail"),
-                onClick = { navController.navigate(Routes.INVENTORY) }
-            )
-            RowItem(
-                icon = Icons.Default.CalendarToday,
-                title = viewModel.t("menuPlanner"),
-                detail = viewModel.t("menuDetail"),
-                onClick = { navController.navigate(Routes.MENU) }
-            )
-            RowItem(
-                icon = Icons.Default.BarChart,
-                title = viewModel.t("septemberReport"),
-                detail = viewModel.t("reportDetail"),
-                onClick = { navController.navigate(Routes.REPORT) }
-            )
         }
 
         SectionHeading(title = viewModel.t("localWorkspace"))
@@ -397,6 +376,26 @@ fun ProfileScreen(navController: NavController, viewModel: MessViewModel) {
             }
         }
 
+        SectionHeading(title = viewModel.t("theme"))
+        Column(
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).border(1.dp, colors.border, RoundedCornerShape(18.dp)).background(colors.card).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
+        ) {
+            Text(viewModel.t("themeDetail"), color = colors.mutedForeground, fontSize = 12.sp)
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(colors.background).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(
+                    ThemeMode.SYSTEM to viewModel.t("themeSystem"),
+                    ThemeMode.LIGHT to viewModel.t("themeLight"),
+                    ThemeMode.DARK to viewModel.t("themeDark")
+                ).forEach { (mode, label) ->
+                    Box(
+                        Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (themeMode == mode) colors.primary else Color.Transparent).clickable { onThemeModeChange(mode) }.padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) { Text(label, color = if (themeMode == mode) colors.primaryForeground else colors.foreground, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
+                }
+            }
+        }
+
         SectionHeading(title = viewModel.t("dataManagement"))
         Column(
             modifier = Modifier
@@ -466,5 +465,41 @@ fun ProfileScreen(navController: NavController, viewModel: MessViewModel) {
                 }
             }
         }
+
+        SectionHeading(title = viewModel.t("auditLog"))
+        Column(
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).border(1.dp, colors.border, RoundedCornerShape(18.dp)).background(colors.card).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(viewModel.t("auditLogDetail"), color = colors.mutedForeground, fontSize = 12.sp)
+            if (!auditUnlocked) {
+                OutlinedTextField(value = auditUnlock, onValueChange = { auditUnlock = it }, label = { Text(viewModel.t("auditPassword")) }, singleLine = true)
+                Button(onClick = {
+                    val hash = state.auditPasswordHash ?: com.bhojnify.core.model.AuditSecurity.hashPassword(com.bhojnify.core.model.AuditSecurity.defaultPassword(profile.messName))
+                    if (com.bhojnify.core.model.AuditSecurity.verifyPassword(auditUnlock, hash)) { auditUnlocked = true; auditUnlock = "" }
+                    else Toast.makeText(context, viewModel.t("auditPasswordIncorrect"), Toast.LENGTH_SHORT).show()
+                }, colors = ButtonDefaults.buttonColors(containerColor = colors.primary)) { Text(viewModel.t("viewAuditLog")) }
+            } else {
+                Text(viewModel.t("auditIntegrity", mapOf("status" to if (com.bhojnify.core.model.AuditSecurity.verifyChain(state.auditLog)) viewModel.t("verified") else viewModel.t("tampered"))), color = colors.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                state.auditLog.asReversed().forEach { entry ->
+                    Column(Modifier.fillMaxWidth().background(colors.background).padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(entry.timestamp, color = colors.mutedForeground, fontSize = 10.sp)
+                        Text(entry.details, color = colors.foreground, fontSize = 12.sp)
+                        Text("#${entry.hash.take(12)}", color = colors.mutedForeground, fontSize = 10.sp)
+                    }
+                }
+                Button(onClick = { showAuditPasswordDialog = true }, colors = ButtonDefaults.buttonColors(containerColor = colors.secondary, contentColor = colors.foreground)) { Text(viewModel.t("changeAuditPassword")) }
+            }
+        }
+    }
+
+    if (showAuditPasswordDialog) {
+        AlertDialog(
+            onDismissRequest = { showAuditPasswordDialog = false },
+            title = { Text(viewModel.t("changeAuditPassword")) },
+            text = { OutlinedTextField(value = auditPassword, onValueChange = { auditPassword = it }, label = { Text(viewModel.t("newAuditPassword")) }, singleLine = true) },
+            confirmButton = { TextButton(onClick = { viewModel.changeAuditPassword(auditPassword); auditPassword = ""; showAuditPasswordDialog = false }) { Text(viewModel.t("save")) } },
+            dismissButton = { TextButton(onClick = { showAuditPasswordDialog = false }) { Text(viewModel.t("cancel")) } }
+        )
     }
 }

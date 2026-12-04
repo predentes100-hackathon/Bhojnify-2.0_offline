@@ -15,7 +15,12 @@ import androidx.compose.material3.windowsizeclass.calculateWindowSizeClass
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.bhojnify.android.navigation.AppNavigator
 import com.bhojnify.android.theme.BhojnifyTheme
+import com.bhojnify.android.theme.ThemeMode
 import com.bhojnify.android.viewmodel.MessViewModel
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 
 class MainActivity : ComponentActivity() {
 
@@ -41,8 +46,19 @@ class MainActivity : ComponentActivity() {
 
         setContent {
             val windowSizeClass = calculateWindowSizeClass(this)
-            BhojnifyTheme {
-                AppNavigator(viewModel = viewModel, widthSizeClass = windowSizeClass.widthSizeClass)
+            var themeMode by remember {
+                mutableStateOf(ThemeMode.fromStored(getSharedPreferences("bhojnify_preferences", MODE_PRIVATE).getString("theme_mode", null)))
+            }
+            BhojnifyTheme(themeMode = themeMode) {
+                AppNavigator(
+                    viewModel = viewModel,
+                    widthSizeClass = windowSizeClass.widthSizeClass,
+                    themeMode = themeMode,
+                    onThemeModeChange = { selected ->
+                        themeMode = selected
+                        getSharedPreferences("bhojnify_preferences", MODE_PRIVATE).edit().putString("theme_mode", selected.name).apply()
+                    }
+                )
             }
         }
     }

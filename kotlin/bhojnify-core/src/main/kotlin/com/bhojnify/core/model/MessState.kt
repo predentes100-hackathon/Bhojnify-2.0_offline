@@ -27,6 +27,9 @@ data class MessState(
     ),
     val feedback: List<Feedback> = emptyList(),
     val reminders: List<Reminder> = emptyList()
+    ,
+    val auditLog: List<AuditEntry> = emptyList(),
+    val auditPasswordHash: String? = null
 ) {
     companion object {
         fun defaultInitialState(): MessState {

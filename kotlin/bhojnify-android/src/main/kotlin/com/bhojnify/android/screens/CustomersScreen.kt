@@ -126,6 +126,7 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
     var renewalValidity by remember { mutableStateOf("") }
     var renewalMaxLeave by remember { mutableStateOf("") }
     var renewalAmount by remember { mutableStateOf("") }
+    var renewalStartDate by remember { mutableStateOf(todayStr) }
 
     // Image Picker Launcher
     val galleryLauncher = rememberLauncherForActivityResult(
@@ -307,8 +308,13 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
             item(key = "add_btn") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(viewModel.t("customerOperations"), color = colors.foreground, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text(viewModel.t("customerOperationsDetail"), color = colors.mutedForeground, fontSize = 12.sp)
+                    }
                     Button(
                         onClick = {
                             name = ""
@@ -745,6 +751,7 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
                             renewalMaxLeave = (customer.maxLeaveDays ?: state.policies.maxLeaveDays).toString()
                             renewalDuration = minOf(30, renewalValidity.toIntOrNull() ?: 30).toString()
                             renewalAmount = ""
+                            renewalStartDate = todayStr
                         }
                     )
                 }
@@ -1166,6 +1173,7 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
                                 renewalMaxLeave = (customer.maxLeaveDays ?: state.policies.maxLeaveDays).toString()
                                 renewalDuration = minOf(30, renewalValidity.toIntOrNull() ?: 30).toString()
                                 renewalAmount = ""
+                                renewalStartDate = todayStr
                                 selectedCustomerForDetails = null
                             },
                             modifier = Modifier.fillMaxWidth().height(44.dp),
@@ -1329,6 +1337,7 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
                     Text(viewModel.t("renewPlan"), color = colors.foreground, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Text(viewModel.t("renewCustomerPrompt", mapOf("name" to customer.name)), color = colors.mutedForeground, fontSize = 12.sp)
                     FormField(viewModel.t("renewalDuration"), renewalDuration, { renewalDuration = it }, "30", KeyboardType.Number)
+                    FormField(viewModel.t("renewalStartDate"), renewalStartDate, { renewalStartDate = it }, "YYYY-MM-DD")
                     FormField(viewModel.t("maxPlanValidity"), renewalValidity, { renewalValidity = it }, "40", KeyboardType.Number)
                     FormField(viewModel.t("maxLeave"), renewalMaxLeave, { renewalMaxLeave = it }, "10", KeyboardType.Number)
                     FormField(viewModel.t("optionalAmount"), renewalAmount, { renewalAmount = it }, viewModel.t("optionalAmount"), KeyboardType.Number)
@@ -1338,11 +1347,11 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
                             val duration = renewalDuration.toLongOrNull()
                             val validity = renewalValidity.toIntOrNull()
                             val leaveDays = renewalMaxLeave.toIntOrNull()
-                            if (duration == null || validity == null || leaveDays == null || duration <= 0 || duration > validity) {
+                            if (duration == null || validity == null || leaveDays == null || duration <= 0 || duration > validity || !isValidDate(renewalStartDate)) {
                                 Toast.makeText(context, viewModel.t("renewalInvalid"), Toast.LENGTH_SHORT).show()
                             } else {
                                 val previous = customer
-                                viewModel.renewCustomerPlan(customer.id, duration, renewalAmount.toDoubleOrNull(), validity, leaveDays)
+                                viewModel.renewCustomerPlan(customer.id, duration, renewalAmount.toDoubleOrNull(), validity, leaveDays, renewalStartDate.trim())
                                 renewCustomer = null
                                 scope.launch {
                                     val result = snackbarHostState.showSnackbar(message = viewModel.t("planRenewedFor", mapOf("name" to customer.name)), actionLabel = viewModel.t("undo"), duration = SnackbarDuration.Short)

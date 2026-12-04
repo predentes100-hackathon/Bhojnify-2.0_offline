@@ -222,21 +222,27 @@ class MessStateManager(
         }
     }
 
-    fun renewCustomerPlan(customerId: String, durationDays: Long = 30, amount: Double? = null, validityDays: Int? = null, maxLeaveDays: Int? = null) {
+    fun renewCustomerPlan(customerId: String, durationDays: Long = 30, amount: Double? = null, validityDays: Int? = null, maxLeaveDays: Int? = null, startDate: String? = null) {
         if (durationDays <= 0 || amount != null && (!amount.isFinite() || amount < 0.0) || validityDays != null && validityDays <= 0 || maxLeaveDays != null && maxLeaveDays < 0) return
         scope.launch {
             val today = DateUtils.todayString()
             repository.updateState { current ->
                 val customer = current.customers.find { it.id == customerId }
                     ?: return@updateState current
-                val baseDate = try {
+                val cycleStart = startDate?.takeIf { DateUtils.parseDateOrNull(it) != null } ?: try {
                     val expiry = DateUtils.parseDate(customer.expiryDate)
                     val todayDate = DateUtils.parseDate(today)
                     if (expiry.isAfter(todayDate)) customer.expiryDate else today
-                } catch (_: Exception) {
-                    today
-                }
-                val newExpiry = DateUtils.addDays(baseDate, durationDays)
+                } catch (_: Exception) { today }
+                val provisionalExpiry = DateUtils.addDays(cycleStart, durationDays)
+                val leaveExtension = current.leaves
+                    .filter { it.customerId == customerId && it.status != LeaveStatus.DECLINED }
+                    .sumOf { leave ->
+                        val leaveStart = maxOf(leave.from, cycleStart)
+                        val leaveEnd = minOf(leave.to ?: today, provisionalExpiry)
+                        if (leaveEnd < leaveStart) 0L else DateUtils.daysBetween(leaveStart, leaveEnd) + 1
+                    }
+                val newExpiry = DateUtils.addDays(provisionalExpiry, leaveExtension)
                 val payment = amount?.let {
                     Payment(
                         id = generateId(),
@@ -253,7 +259,7 @@ class MessStateManager(
                              it.copy(
                                  expiryDate = newExpiry,
                                  paymentStatus = CustomerPaymentStatus.PAID,
-                                 lastRenewedAt = today,
+                                 lastRenewedAt = cycleStart,
                                  validityDays = validityDays ?: it.validityDays,
                                  maxLeaveDays = maxLeaveDays ?: it.maxLeaveDays
                             )
@@ -269,10 +275,18 @@ class MessStateManager(
         scope.launch {
             repository.updateState { current ->
                 val customer = current.customers.find { it.id == customerId } ?: return@updateState current
+                if (from < customer.joiningDate || from > customer.expiryDate || from > DateUtils.todayString()) return@updateState current
                 val newLeave = LeaveRequest(generateId(), customerId, from, to, reason, LeaveStatus.PENDING)
                 if (!overrideLimit && !withinLeaveLimit(customer, current.policies, current.leaves, newLeave)) return@updateState current
                 current.copy(leaves = listOf(newLeave) + current.leaves)
             }
+        }
+    }
+
+    fun changeAuditPassword(password: String) {
+        if (password.trim().length < 4) return
+        scope.launch {
+            repository.updateState { it.copy(auditPasswordHash = AuditSecurity.hashPassword(password.trim())) }
         }
     }
 

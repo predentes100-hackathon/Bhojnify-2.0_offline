@@ -2,6 +2,7 @@ package com.bhojnify.core.repository
 
 import com.bhojnify.core.model.MessState
 import com.bhojnify.core.model.StateMigrations
+import com.bhojnify.core.model.AuditSecurity
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -70,7 +71,9 @@ class JsonFileMessRepository(
     }
 
     override suspend fun updateState(transform: (MessState) -> MessState): MessState = mutex.withLock {
-        val updated = transform(_stateFlow.value)
+        val previous = _stateFlow.value
+        val transformed = transform(previous)
+        val updated = withAudit(previous, transformed)
         if (persistToFile(updated)) {
             _stateFlow.value = updated
             lastState = updated
@@ -117,6 +120,14 @@ class JsonFileMessRepository(
         } finally {
             runCatching { File(storageFile.parentFile, "${storageFile.name}.tmp").delete() }
         }
+    }
+
+    private fun withAudit(previous: MessState, candidate: MessState): MessState {
+        val passwordHash = candidate.auditPasswordHash
+            ?: AuditSecurity.hashPassword(AuditSecurity.defaultPassword(candidate.profile.messName))
+        val changed = candidate.copy(auditLog = emptyList(), auditPasswordHash = null) != previous.copy(auditLog = emptyList(), auditPasswordHash = null)
+        return if (changed) candidate.copy(auditLog = previous.auditLog + AuditSecurity.append(previous.auditLog, previous, candidate), auditPasswordHash = passwordHash)
+        else candidate.copy(auditLog = previous.auditLog, auditPasswordHash = previous.auditPasswordHash ?: passwordHash)
     }
 
     override suspend fun retryPersist(): Boolean {

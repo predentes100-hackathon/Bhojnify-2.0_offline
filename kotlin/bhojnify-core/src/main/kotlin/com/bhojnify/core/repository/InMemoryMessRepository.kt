@@ -1,6 +1,7 @@
 package com.bhojnify.core.repository
 
 import com.bhojnify.core.model.MessState
+import com.bhojnify.core.model.AuditSecurity
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -28,7 +29,10 @@ class InMemoryMessRepository(
     }
 
     override suspend fun updateState(transform: (MessState) -> MessState): MessState = mutex.withLock {
-        val updated = transform(_stateFlow.value)
+        val previous = _stateFlow.value
+        val transformed = transform(previous)
+        val changed = transformed.copy(auditLog = emptyList(), auditPasswordHash = null) != previous.copy(auditLog = emptyList(), auditPasswordHash = null)
+        val updated = if (changed) transformed.copy(auditLog = previous.auditLog + AuditSecurity.append(previous.auditLog, previous, transformed), auditPasswordHash = transformed.auditPasswordHash ?: AuditSecurity.hashPassword(AuditSecurity.defaultPassword(transformed.profile.messName))) else transformed.copy(auditLog = previous.auditLog, auditPasswordHash = previous.auditPasswordHash ?: transformed.auditPasswordHash ?: AuditSecurity.hashPassword(AuditSecurity.defaultPassword(transformed.profile.messName)))
         _stateFlow.value = updated
         updated
     }

@@ -15,6 +15,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
+import com.bhojnify.android.theme.BhojnifyTheme
+import com.bhojnify.android.theme.ThemeMode
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
@@ -35,7 +37,9 @@ sealed class BottomNavItem(val route: String, val icon: ImageVector, val labelKe
 @Composable
 fun AppNavigator(
     viewModel: MessViewModel,
-    widthSizeClass: WindowWidthSizeClass = WindowWidthSizeClass.Compact
+    widthSizeClass: WindowWidthSizeClass = WindowWidthSizeClass.Compact,
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    onThemeModeChange: (ThemeMode) -> Unit = {}
 ) {
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -48,6 +52,7 @@ fun AppNavigator(
     // Read initial route depending on onboarding complete
     val state by viewModel.state.collectAsStateWithLifecycle()
     val persistError by viewModel.persistError.collectAsStateWithLifecycle()
+    val colors = BhojnifyTheme.colors
     val startDestination = if (state.onboardingComplete) Routes.HOME else Routes.ONBOARDING
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -74,7 +79,7 @@ fun AppNavigator(
             composable(Routes.FEEDBACK) { FeedbackScreen(navController, viewModel) }
             composable(Routes.REPORT) { ReportScreen(navController, viewModel) }
             composable(Routes.ADMIN) { AdminScreen(navController, viewModel) }
-            composable(Routes.PROFILE) { ProfileScreen(navController, viewModel) }
+             composable(Routes.PROFILE) { ProfileScreen(navController, viewModel, themeMode, onThemeModeChange) }
             composable(Routes.LEAVE) { LeaveScreen(navController, viewModel) }
         }
     }
@@ -87,7 +92,7 @@ fun AppNavigator(
                 snackbarHost = { SnackbarHost(snackbarHostState) },
                 bottomBar = {
                     if (showNavigation && !isImeVisible) {
-                        NavigationBar {
+                         NavigationBar(containerColor = colors.card, tonalElevation = 0.dp) {
                             items.forEach { item ->
                                 val labelText = viewModel.t(item.labelKey)
                                 NavigationBarItem(
@@ -141,7 +146,7 @@ fun AppNavigator(
                         .consumeWindowInsets(innerPadding)
                 ) {
                     if (showNavigation) {
-                        NavigationRail {
+                         NavigationRail(containerColor = colors.card, contentColor = colors.foreground) {
                             items.forEach { item ->
                                 val labelText = viewModel.t(item.labelKey)
                                 NavigationRailItem(

@@ -1,7 +1,7 @@
 {
     "logs": [
         {
-            "outputFile": "com.bhojnify.android.bhojnify-android-mergeDebugResources-55:/values-ca/values-ca.xml",
+            "outputFile": "com.bhojnify.android.bhojnify-android-mergeDebugResources-58:/values-ca/values-ca.xml",
             "map": [
                 {
                     "source": "C:\\Users\\vedan\\.gradle\\caches\\8.11.1\\transforms\\37ecf5eb94f1181fbded8cdb97963142\\transformed\\foundation-release\\res\\values-ca\\values-ca.xml",

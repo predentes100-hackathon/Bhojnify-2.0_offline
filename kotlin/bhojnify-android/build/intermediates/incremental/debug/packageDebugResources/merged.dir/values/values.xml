@@ -1,8 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <color name="ic_launcher_accent">#F4C95D</color>
+    <color name="ic_launcher_background">#1D7A58</color>
     <string name="app_name">Bhojnify</string>
     <style name="Theme.Bhojnify" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:statusBarColor">#F7F4EC</item>
-        <item name="android:windowLightStatusBar">true</item>
+    </style>
+    <style name="Theme.Bhojnify.Starting" parent="Theme.SplashScreen">
+        <item name="windowSplashScreenBackground">#F7F4EC</item>
+        <item name="windowSplashScreenAnimatedIcon">@drawable/ic_launcher_foreground</item>
+        <item name="postSplashScreenTheme">@style/Theme.Bhojnify</item>
     </style>
 </resources>

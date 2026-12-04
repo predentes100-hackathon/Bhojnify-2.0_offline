@@ -42,9 +42,9 @@ fun LeaveScreen(navController: NavController, viewModel: MessViewModel) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
-    val customers = state.customers
-    val leaves = state.leaves
     val todayStr by viewModel.today.collectAsStateWithLifecycle()
+    val customers = state.customers.filter { customer -> todayStr >= customer.joiningDate && todayStr <= customer.expiryDate }
+    val leaves = state.leaves
 
     var showForm by remember { mutableStateOf(false) }
     var editingLeaveId by remember { mutableStateOf<String?>(null) }

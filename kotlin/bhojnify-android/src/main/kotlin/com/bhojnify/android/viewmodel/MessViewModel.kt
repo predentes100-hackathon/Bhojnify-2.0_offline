@@ -54,6 +54,7 @@ class MessViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshToday() { _today.value = DateUtils.todayString() }
+    fun changeAuditPassword(password: String) = stateManager.changeAuditPassword(password)
     fun retryPersist() = viewModelScope.launch { repository.retryPersist() }
 
     val reportSummary: StateFlow<FinancialReportSummary> = combine(state, _selectedReportMonth) { s, month ->
@@ -162,7 +163,7 @@ class MessViewModel(application: Application) : AndroidViewModel(application) {
     fun updateCustomer(id: String, transform: (Customer) -> Customer) = stateManager.updateCustomer(id, transform)
 
     fun markCustomerPaid(id: String, amount: Double? = null) = stateManager.markCustomerPaid(id, amount)
-    fun renewCustomerPlan(id: String, durationDays: Long = 30, amount: Double? = null, validityDays: Int? = null, maxLeaveDays: Int? = null) = stateManager.renewCustomerPlan(id, durationDays, amount, validityDays, maxLeaveDays)
+    fun renewCustomerPlan(id: String, durationDays: Long = 30, amount: Double? = null, validityDays: Int? = null, maxLeaveDays: Int? = null, startDate: String? = null) = stateManager.renewCustomerPlan(id, durationDays, amount, validityDays, maxLeaveDays, startDate)
     fun deleteCustomer(id: String) = stateManager.deleteCustomer(id)
 
     fun addLeave(customerId: String, from: String, to: String?, reason: String, overrideLimit: Boolean = false) =

@@ -31,6 +31,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.bhojnify.android.theme.BhojnifyTheme
@@ -47,18 +48,18 @@ fun Header(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .padding(vertical = 8.dp),
+            .padding(top = 12.dp, bottom = 8.dp),
         horizontalArrangement = Arrangement.SpaceBetween,
         verticalAlignment = Alignment.Top
     ) {
         Column(modifier = Modifier.weight(1f)) {
             if (eyebrow != null) {
                 Text(
-                    text = eyebrow.uppercase(),
+                    text = eyebrow,
                     style = MaterialTheme.typography.labelSmall.copy(
                         color = colors.primary,
                         fontSize = 11.sp,
-                        letterSpacing = 1.2.sp
+                        letterSpacing = 0.4.sp
                     )
                 )
                 Spacer(modifier = Modifier.height(4.dp))
@@ -68,7 +69,7 @@ fun Header(
                 modifier = Modifier.semantics { heading() },
                 style = MaterialTheme.typography.displaySmall.copy(
                     color = colors.foreground,
-                    lineHeight = 32.sp
+                    lineHeight = 35.sp
                 )
             )
             if (subtitle != null) {
@@ -156,7 +157,8 @@ fun Badge(
         modifier = Modifier
             .clip(RoundedCornerShape(99.dp))
             .background(bg)
-            .padding(horizontal = 9.dp, vertical = 4.dp)
+            .border(1.dp, fg.copy(alpha = 0.18f), RoundedCornerShape(99.dp))
+            .padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
         Text(
             text = label,
@@ -188,8 +190,9 @@ fun PrimaryButton(
         enabled = !disabled,
         modifier = modifier
             .fillMaxWidth()
-            .height(50.dp),
-        shape = RoundedCornerShape(15.dp),
+            .defaultMinSize(minHeight = 52.dp),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
+            shape = RoundedCornerShape(16.dp),
         colors = ButtonDefaults.buttonColors(
             containerColor = bg,
             contentColor = fg,
@@ -206,16 +209,19 @@ fun PrimaryButton(
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
-                    modifier = Modifier.size(18.dp),
+                    modifier = Modifier.size(16.dp),
                     tint = fg
                 )
-                Spacer(modifier = Modifier.width(8.dp))
+                Spacer(modifier = Modifier.width(6.dp))
             }
             Text(
                 text = label,
+                maxLines = 1,
+                softWrap = false,
+                overflow = TextOverflow.Ellipsis,
                 style = MaterialTheme.typography.labelLarge.copy(
                     color = fg,
-                    fontSize = 15.sp
+                    fontSize = 13.sp
                 )
             )
         }
@@ -290,8 +296,8 @@ fun StatCard(
 
     Box(
         modifier = modifier
-            .height(104.dp)
-            .clip(RoundedCornerShape(18.dp))
+            .height(112.dp)
+            .clip(RoundedCornerShape(22.dp))
             .background(bg)
             .padding(14.dp)
     ) {
@@ -345,7 +351,7 @@ fun RowItem(
         modifier = Modifier
             .fillMaxWidth()
             .clickable(enabled = onClick != null) { onClick?.invoke() }
-            .padding(vertical = 12.dp),
+            .padding(vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {

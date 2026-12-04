@@ -62,7 +62,7 @@ fun HomeScreen(navController: NavController, viewModel: MessViewModel) {
     }
     val activeCustomerCount = remember(customers) { customers.count { !DateUtils.getExpiryInfo(it.expiryDate).isExpired } }
     val todayAttendanceRate = remember(activeCustomerCount, todayMealsCount) {
-        if (activeCustomerCount > 0) (todayMealsCount * 100) / (activeCustomerCount * 3) else 0
+        if (activeCustomerCount > 0) (todayMealsCount * 100) / (activeCustomerCount * 2) else 0
     }
 
     val expiringCustomers = remember(customers, todayLabel) { reactToCustomers(customers, todayLabel) }
@@ -76,7 +76,7 @@ fun HomeScreen(navController: NavController, viewModel: MessViewModel) {
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Header(
-            eyebrow = "${viewModel.t("ownerWorkspace")} · $todayLabel",
+            eyebrow = "${viewModel.t("ownerWorkspace")}  •  $todayLabel",
             title = viewModel.t("goodMorning", mapOf("name" to (profile.name.ifEmpty { viewModel.t("owner") }))),
             subtitle = profile.messName.ifEmpty { viewModel.t("herePulse") },
             actionContentDescription = viewModel.t("profile"),
@@ -198,7 +198,7 @@ fun HomeScreen(navController: NavController, viewModel: MessViewModel) {
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(text = viewModel.t("todayAtGlance").uppercase(), color = colors.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                Text(text = viewModel.t("todayAtGlance"), color = colors.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
                 Text(text = viewModel.t("keepKitchenMoving"), color = colors.card, fontSize = 23.sp, fontWeight = FontWeight.Bold)
                 Text(text = viewModel.t("operationsSteady"), color = colors.card.copy(alpha = 0.75f), fontSize = 12.sp)
             }
@@ -210,7 +210,7 @@ fun HomeScreen(navController: NavController, viewModel: MessViewModel) {
         if (isWide) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 StatCard(
-                    label = viewModel.t("mealsServed").uppercase(),
+                    label = viewModel.t("mealsServed"),
                     value = "$todayMealsCount",
                     detail = "$todayAttendanceRate% rate today",
                     modifier = Modifier
@@ -218,21 +218,21 @@ fun HomeScreen(navController: NavController, viewModel: MessViewModel) {
                         .clickable { navController.navigate(Routes.ATTENDANCE) }
                 )
                 StatCard(
-                    label = viewModel.t("revenue").uppercase(),
+                    label = viewModel.t("revenue"),
                     value = "₹${"%.1f".format(revenue / 1000.0)}k",
                     detail = viewModel.t("thisMonth"),
                     tone = BadgeTone.AMBER,
                     modifier = Modifier.weight(1f)
                 )
                 StatCard(
-                    label = viewModel.t("expenses").uppercase(),
+                    label = viewModel.t("expenses"),
                     value = "₹${"%.1f".format(spend / 1000.0)}k",
                     detail = viewModel.t("thisMonth"),
                     tone = BadgeTone.RED,
                     modifier = Modifier.weight(1f)
                 )
                 StatCard(
-                    label = viewModel.t("activeMembers").uppercase(),
+                    label = viewModel.t("activeMembers"),
                     value = "$activeCustomerCount",
                     detail = "${customers.size} total",
                     modifier = Modifier.weight(1f)
@@ -241,7 +241,7 @@ fun HomeScreen(navController: NavController, viewModel: MessViewModel) {
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 StatCard(
-                    label = viewModel.t("mealsServed").uppercase(),
+                    label = viewModel.t("mealsServed"),
                     value = "$todayMealsCount",
                     detail = "$todayAttendanceRate% rate today",
                     modifier = Modifier
@@ -249,7 +249,7 @@ fun HomeScreen(navController: NavController, viewModel: MessViewModel) {
                         .clickable { navController.navigate(Routes.ATTENDANCE) }
                 )
                 StatCard(
-                    label = viewModel.t("revenue").uppercase(),
+                    label = viewModel.t("revenue"),
                     value = "₹${"%.1f".format(revenue / 1000.0)}k",
                     detail = viewModel.t("thisMonth"),
                     tone = BadgeTone.AMBER,
@@ -258,14 +258,14 @@ fun HomeScreen(navController: NavController, viewModel: MessViewModel) {
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 StatCard(
-                    label = viewModel.t("expenses").uppercase(),
+                    label = viewModel.t("expenses"),
                     value = "₹${"%.1f".format(spend / 1000.0)}k",
                     detail = viewModel.t("thisMonth"),
                     tone = BadgeTone.RED,
                     modifier = Modifier.weight(1f)
                 )
                 StatCard(
-                    label = viewModel.t("activeMembers").uppercase(),
+                    label = viewModel.t("activeMembers"),
                     value = "$activeCustomerCount",
                     detail = "${customers.size} total",
                     modifier = Modifier.weight(1f)
