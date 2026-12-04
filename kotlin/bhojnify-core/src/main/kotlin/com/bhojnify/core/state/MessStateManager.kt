@@ -43,6 +43,7 @@ class MessStateManager(
         }
     }
 
+    @Deprecated("Attendance is now derived")
     fun markAttendance(
         meal: Meal,
         verified: Boolean = false,
@@ -76,6 +77,7 @@ class MessStateManager(
      * Mark attendance for a batch of customers for a single meal on today's date.
      * Silently skips any (customerId, meal, date) combination already recorded.
      */
+    @Deprecated("Attendance is now derived")
     fun markAttendanceBatch(
         customerIds: List<String>,
         meal: Meal,
@@ -111,6 +113,7 @@ class MessStateManager(
     /**
      * Undo attendance for a specific customer on today's date and given meal.
      */
+    @Deprecated("Attendance is now derived")
     fun unmarkAttendance(customerId: String, meal: Meal) {
         scope.launch {
             val today = DateUtils.todayString()
@@ -132,7 +135,9 @@ class MessStateManager(
         phone: String,
         paymentStatus: CustomerPaymentStatus = CustomerPaymentStatus.PAID,
         imageUri: String? = null,
-        initialAmount: Double? = null
+        initialAmount: Double? = null,
+        validityDays: Int? = null,
+        maxLeaveDays: Int? = null
     ) {
         scope.launch {
             val newId = generateId()
@@ -145,7 +150,9 @@ class MessStateManager(
                 paymentStatus = paymentStatus,
                 phone = phone,
                 imageUri = imageUri,
-                amount = initialAmount
+                amount = initialAmount,
+                validityDays = validityDays,
+                maxLeaveDays = maxLeaveDays
             )
             val payment = if (paymentStatus == CustomerPaymentStatus.PAID && initialAmount != null && initialAmount > 0.0) {
                 Payment(
@@ -168,7 +175,7 @@ class MessStateManager(
     }
 
     fun markCustomerPaid(customerId: String, amount: Double? = null) {
-        require(amount == null || amount > 0.0) { "Payment amount must be greater than zero" }
+        if (amount != null && (!amount.isFinite() || amount < 0.0)) return
         scope.launch {
             repository.updateState { current ->
                 val customer = current.customers.find { it.id == customerId }
@@ -215,9 +222,8 @@ class MessStateManager(
         }
     }
 
-    fun renewCustomerPlan(customerId: String, durationDays: Long = 30, amount: Double? = null) {
-        require(durationDays > 0) { "Renewal duration must be greater than zero" }
-        require(amount == null || amount > 0.0) { "Payment amount must be greater than zero" }
+    fun renewCustomerPlan(customerId: String, durationDays: Long = 30, amount: Double? = null, validityDays: Int? = null, maxLeaveDays: Int? = null) {
+        if (durationDays <= 0 || amount != null && (!amount.isFinite() || amount < 0.0) || validityDays != null && validityDays <= 0 || maxLeaveDays != null && maxLeaveDays < 0) return
         scope.launch {
             val today = DateUtils.todayString()
             repository.updateState { current ->
@@ -244,9 +250,12 @@ class MessStateManager(
                 current.copy(
                     customers = current.customers.map {
                         if (it.id == customerId) {
-                            it.copy(
-                                expiryDate = newExpiry,
-                                paymentStatus = CustomerPaymentStatus.PAID
+                             it.copy(
+                                 expiryDate = newExpiry,
+                                 paymentStatus = CustomerPaymentStatus.PAID,
+                                 lastRenewedAt = today,
+                                 validityDays = validityDays ?: it.validityDays,
+                                 maxLeaveDays = maxLeaveDays ?: it.maxLeaveDays
                             )
                         } else it
                     },
@@ -256,18 +265,13 @@ class MessStateManager(
         }
     }
 
-    fun addLeave(customerId: String, from: String, to: String?, reason: String) {
+    fun addLeave(customerId: String, from: String, to: String?, reason: String, overrideLimit: Boolean = false) {
         scope.launch {
-            val newLeave = LeaveRequest(
-                id = generateId(),
-                customerId = customerId,
-                from = from,
-                to = to,
-                reason = reason,
-                status = LeaveStatus.PENDING
-            )
-            repository.updateState {
-                it.copy(leaves = listOf(newLeave) + it.leaves)
+            repository.updateState { current ->
+                val customer = current.customers.find { it.id == customerId } ?: return@updateState current
+                val newLeave = LeaveRequest(generateId(), customerId, from, to, reason, LeaveStatus.PENDING)
+                if (!overrideLimit && !withinLeaveLimit(customer, current.policies, current.leaves, newLeave)) return@updateState current
+                current.copy(leaves = listOf(newLeave) + current.leaves)
             }
         }
     }
@@ -320,23 +324,32 @@ class MessStateManager(
         }
     }
 
-    fun updateLeave(requestId: String, from: String, to: String?, reason: String, customerId: String? = null) {
+    fun updateLeave(requestId: String, from: String, to: String?, reason: String, customerId: String? = null, overrideLimit: Boolean = false) {
         scope.launch {
             repository.updateState { current ->
+                val existing = current.leaves.find { it.id == requestId } ?: return@updateState current
+                val targetCustomerId = customerId ?: existing.customerId
+                val customer = current.customers.find { it.id == targetCustomerId } ?: return@updateState current
+                val replacement = existing.copy(from = from, to = to, reason = reason, customerId = targetCustomerId)
+                val retained = current.leaves.filterNot { it.id == requestId }
+                if (!overrideLimit && !withinLeaveLimit(customer, current.policies, retained, replacement)) return@updateState current
                 current.copy(
-                    leaves = current.leaves.map {
-                        if (it.id == requestId) {
-                            it.copy(
-                                from = from,
-                                to = to,
-                                reason = reason,
-                                customerId = customerId ?: it.customerId
-                            )
-                        } else it
-                    }
+                    leaves = listOf(replacement) + retained
                 )
             }
         }
+    }
+
+    private fun withinLeaveLimit(customer: Customer, policies: OwnerPolicies, existing: List<LeaveRequest>, candidate: LeaveRequest): Boolean {
+        val cycleStart = customer.lastRenewedAt ?: customer.joiningDate
+        val today = DateUtils.todayString()
+        fun days(leave: LeaveRequest): Long {
+            if (leave.status == LeaveStatus.DECLINED || leave.customerId != customer.id) return 0
+            val start = maxOf(leave.from, cycleStart)
+            val end = minOf(leave.to ?: today, today)
+            return if (end < start) 0 else DateUtils.daysBetween(start, end) + 1
+        }
+        return (existing.sumOf(::days) + days(candidate)) <= (customer.maxLeaveDays ?: policies.maxLeaveDays)
     }
 
     fun deleteLeave(requestId: String) {
@@ -469,7 +482,7 @@ class MessStateManager(
     }
 
     fun addPayment(amount: Double, method: String, note: String, customerId: String? = null) {
-        require(amount > 0.0) { "Payment amount must be greater than zero" }
+        if (!amount.isFinite() || amount <= 0.0) return
         scope.launch {
             val payment = Payment(
                 id = generateId(),
@@ -511,7 +524,7 @@ class MessStateManager(
     }
     fun replaceState(newState: MessState) {
         scope.launch {
-            repository.updateState { newState }
+            repository.updateState { com.bhojnify.core.model.StateMigrations.migrate(newState) }
         }
     }
 }

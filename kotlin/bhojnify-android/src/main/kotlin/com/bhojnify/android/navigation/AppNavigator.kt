@@ -47,6 +47,7 @@ fun AppNavigator(
 
     // Read initial route depending on onboarding complete
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val persistError by viewModel.persistError.collectAsStateWithLifecycle()
     val startDestination = if (state.onboardingComplete) Routes.HOME else Routes.ONBOARDING
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -113,13 +114,18 @@ fun AppNavigator(
                         .consumeWindowInsets(innerPadding),
                     contentAlignment = Alignment.TopCenter
                 ) {
-                    Box(
+                    Column {
+                        if (persistError != null) {
+                            Snackbar(modifier = Modifier.padding(8.dp), action = { TextButton(onClick = { viewModel.retryPersist() }) { Text(viewModel.t("retry")) } }) { Text(persistError!!) }
+                        }
+                        Box(
                         modifier = Modifier
                             .fillMaxHeight()
                             .widthIn(max = 720.dp)
                             .fillMaxWidth()
-                    ) {
+                        ) {
                         navContent(Modifier.fillMaxSize())
+                        }
                     }
                 }
             }
@@ -153,12 +159,16 @@ fun AppNavigator(
                             }
                         }
                     }
-                    Box(
+                    Column {
+                        if (persistError != null) {
+                            Snackbar(modifier = Modifier.padding(8.dp), action = { TextButton(onClick = { viewModel.retryPersist() }) { Text(viewModel.t("retry")) } }) { Text(persistError!!) }
+                        }
+                        Box(
                         modifier = Modifier
                             .weight(1f)
                             .fillMaxHeight(),
                         contentAlignment = Alignment.TopCenter
-                    ) {
+                        ) {
                         Box(
                             modifier = Modifier
                                 .fillMaxHeight()
@@ -166,6 +176,7 @@ fun AppNavigator(
                                 .fillMaxWidth()
                         ) {
                             navContent(Modifier.fillMaxSize())
+                        }
                         }
                     }
                 }

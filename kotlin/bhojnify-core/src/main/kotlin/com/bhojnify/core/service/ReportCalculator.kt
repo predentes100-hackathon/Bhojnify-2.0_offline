@@ -4,6 +4,9 @@ import com.bhojnify.core.model.AttendanceRecord
 import com.bhojnify.core.model.Expense
 import com.bhojnify.core.model.InventoryItem
 import com.bhojnify.core.model.Payment
+import com.bhojnify.core.model.Customer
+import com.bhojnify.core.model.LeaveRequest
+import com.bhojnify.core.model.Meal
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -52,6 +55,23 @@ object ReportCalculator {
             inventory = inventory,
             attendanceCount = filteredAttendance
         )
+    }
+
+    fun calculateForMonthDerived(
+        yearMonth: String,
+        payments: List<Payment>,
+        expenses: List<Expense>,
+        inventory: List<InventoryItem>,
+        customers: List<Customer>,
+        leaves: List<LeaveRequest>
+    ): FinancialReportSummary {
+        val month = java.time.YearMonth.parse(yearMonth.take(7))
+        val meals = (1..month.lengthOfMonth()).sumOf { day ->
+            listOf(Meal.LUNCH, Meal.DINNER).sumOf { meal ->
+                AttendanceCalculator.summaryFor(month.atDay(day).toString(), meal, customers, leaves).present
+            }
+        }
+        return calculate(payments.filter { it.date.startsWith(yearMonth) }, expenses.filter { it.date.startsWith(yearMonth) }, inventory, meals)
     }
 
     fun calculateRevenueGrowth(currentRevenue: Double, previousRevenue: Double): Double? {

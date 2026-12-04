@@ -11,6 +11,7 @@ import com.bhojnify.core.repository.MessRepository
 import com.bhojnify.core.service.DateUtils
 import com.bhojnify.core.service.FinancialReportSummary
 import com.bhojnify.core.service.ReportCalculator
+import com.bhojnify.core.service.AttendanceCalculator
 import com.bhojnify.core.state.MessStateManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -20,6 +21,7 @@ import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import java.io.File
 
 class MessViewModel(application: Application) : AndroidViewModel(application) {
@@ -29,6 +31,9 @@ class MessViewModel(application: Application) : AndroidViewModel(application) {
     val stateManager: MessStateManager = MessStateManager(repository, viewModelScope)
 
     val state: StateFlow<MessState> = stateManager.state
+    private val _today = MutableStateFlow(DateUtils.todayString())
+    val today: StateFlow<String> = _today.asStateFlow()
+    val persistError: StateFlow<String?> get() = repository.persistError
 
     private val _isReady = MutableStateFlow(false)
     val isReady: StateFlow<Boolean> = _isReady.asStateFlow()
@@ -40,15 +45,25 @@ class MessViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             _isReady.value = true
         }
+        viewModelScope.launch {
+            while (true) {
+                _today.value = DateUtils.todayString()
+                delay(30_000)
+            }
+        }
     }
 
+    fun refreshToday() { _today.value = DateUtils.todayString() }
+    fun retryPersist() = viewModelScope.launch { repository.retryPersist() }
+
     val reportSummary: StateFlow<FinancialReportSummary> = combine(state, _selectedReportMonth) { s, month ->
-        ReportCalculator.calculateForMonth(
+        ReportCalculator.calculateForMonthDerived(
             yearMonth = month,
             payments = s.payments,
             expenses = s.expenses,
             inventory = s.inventory,
-            attendance = s.attendance
+            customers = s.customers,
+            leaves = s.leaves
         )
     }.stateIn(
         viewModelScope,
@@ -138,24 +153,26 @@ class MessViewModel(application: Application) : AndroidViewModel(application) {
         phone: String,
         paymentStatus: CustomerPaymentStatus = CustomerPaymentStatus.PAID,
         imageUri: String? = null,
-        initialAmount: Double? = null
-    ) = stateManager.addCustomer(name, plan, joiningDate, expiryDate, phone, paymentStatus, imageUri, initialAmount)
+        initialAmount: Double? = null,
+        validityDays: Int? = null,
+        maxLeaveDays: Int? = null
+    ) = stateManager.addCustomer(name, plan, joiningDate, expiryDate, phone, paymentStatus, imageUri, initialAmount, validityDays, maxLeaveDays)
 
     fun updateCustomer(id: String, customer: Customer) = stateManager.updateCustomer(id) { customer }
     fun updateCustomer(id: String, transform: (Customer) -> Customer) = stateManager.updateCustomer(id, transform)
 
     fun markCustomerPaid(id: String, amount: Double? = null) = stateManager.markCustomerPaid(id, amount)
-    fun renewCustomerPlan(id: String, amount: Double? = null) = stateManager.renewCustomerPlan(id, amount = amount)
+    fun renewCustomerPlan(id: String, durationDays: Long = 30, amount: Double? = null, validityDays: Int? = null, maxLeaveDays: Int? = null) = stateManager.renewCustomerPlan(id, durationDays, amount, validityDays, maxLeaveDays)
     fun deleteCustomer(id: String) = stateManager.deleteCustomer(id)
 
-    fun addLeave(customerId: String, from: String, to: String?, reason: String) =
-        stateManager.addLeave(customerId, from, to, reason)
+    fun addLeave(customerId: String, from: String, to: String?, reason: String, overrideLimit: Boolean = false) =
+        stateManager.addLeave(customerId, from, to, reason, overrideLimit)
 
     fun updateLeaveStatus(requestId: String, status: LeaveStatus) =
         stateManager.updateLeaveStatus(requestId, status)
 
-    fun updateLeave(requestId: String, from: String, to: String?, reason: String, customerId: String? = null) =
-        stateManager.updateLeave(requestId, from, to, reason, customerId)
+    fun updateLeave(requestId: String, from: String, to: String?, reason: String, customerId: String? = null, overrideLimit: Boolean = false) =
+        stateManager.updateLeave(requestId, from, to, reason, customerId, overrideLimit)
 
     fun deleteLeave(requestId: String) = stateManager.deleteLeave(requestId)
     fun completeLeave(requestId: String, returnDate: String) =

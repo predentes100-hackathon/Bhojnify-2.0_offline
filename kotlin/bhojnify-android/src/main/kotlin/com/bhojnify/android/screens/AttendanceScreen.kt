@@ -1,362 +1,325 @@
 package com.bhojnify.android.screens
 
-import androidx.lifecycle.compose.collectAsStateWithLifecycle
-
-import android.widget.Toast
+import android.app.DatePickerDialog
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.*
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Today
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import com.bhojnify.android.components.*
-import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalHapticFeedback
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
 import com.bhojnify.android.theme.BhojnifyTheme
 import com.bhojnify.android.viewmodel.MessViewModel
+import com.bhojnify.core.model.LeaveStatus
 import com.bhojnify.core.model.Meal
+import com.bhojnify.core.service.AttendanceCalculator
+import com.bhojnify.core.service.AttendanceStatus
 import com.bhojnify.core.service.DateUtils
+import java.time.LocalDate
+import java.time.YearMonth
+
+private enum class AttendanceView { DAY, MONTH }
 
 @Composable
 fun AttendanceScreen(navController: NavController, viewModel: MessViewModel) {
     val colors = BhojnifyTheme.colors
-    val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
-    val haptics = LocalHapticFeedback.current
-
-    val today = DateUtils.todayString()
-    val customers = state.customers
-    val attendance = state.attendance
-
-    // Active customers only (non-expired by date)
-    val activeCustomers = customers.filter {
-        val info = DateUtils.getExpiryInfo(it.expiryDate)
-        !info.isExpired
-    }
-
-    // Meal selector state
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val today by viewModel.today.collectAsStateWithLifecycle()
+    var selectedDate by remember { mutableStateOf(today) }
     var selectedMeal by remember { mutableStateOf(Meal.LUNCH) }
+    var selectedView by remember { mutableStateOf(AttendanceView.DAY) }
+    var month by remember { mutableStateOf(DateUtils.currentYearMonth()) }
+    var search by remember { mutableStateOf("") }
+    var statusFilter by remember { mutableStateOf<AttendanceStatus?>(null) }
 
-    // Set of customer IDs already marked for selected meal today
-    val markedToday by remember(attendance, selectedMeal) {
+    val summary by remember(state.customers, state.leaves, selectedDate, selectedMeal) {
+        derivedStateOf { AttendanceCalculator.summaryFor(selectedDate, selectedMeal, state.customers, state.leaves) }
+    }
+    val filteredRows by remember(state.customers, state.leaves, selectedDate, selectedMeal, search, statusFilter) {
         derivedStateOf {
-            attendance
-                .filter { it.date == today && it.meal == selectedMeal }
-                .mapNotNull { it.customerId }
-                .toSet()
+            state.customers
+                .asSequence()
+                .filter { search.isBlank() || it.name.contains(search.trim(), ignoreCase = true) || it.plan.contains(search.trim(), ignoreCase = true) }
+                .map { it to AttendanceCalculator.statusFor(it, selectedDate, selectedMeal, state.leaves) }
+                .filter { statusFilter == null || it.second == statusFilter }
+                .toList()
         }
     }
-
-    // Selection state: customers the owner wants to mark in this session
-    var selected by remember(selectedMeal) { mutableStateOf(markedToday.toMutableSet()) }
-    LaunchedEffect(markedToday) {
-        selected = markedToday.toMutableSet()
+    val monthValue = remember(month) { runCatching { YearMonth.parse(month) }.getOrElse { YearMonth.now() } }
+    val monthMatrix by remember(state.customers, state.leaves, month, selectedMeal) {
+        derivedStateOf { AttendanceCalculator.monthMatrix(month, state.customers, state.leaves, selectedMeal) }
     }
 
-    // Summary numbers
-    val todayTotal = attendance.count { it.date == today }
-    val totalPerMeal = attendance.count { it.date == today && it.meal == selectedMeal }
-    val attendanceRate = if (activeCustomers.isNotEmpty())
-        (totalPerMeal * 100) / activeCustomers.size else 0
+    fun openDatePicker() {
+        val date = DateUtils.parseDate(selectedDate)
+        DatePickerDialog(
+            context,
+            { _, year, monthIndex, day ->
+                selectedDate = LocalDate.of(year, monthIndex + 1, day).toString()
+                month = selectedDate.take(7)
+                selectedView = AttendanceView.DAY
+            },
+            date.year,
+            date.monthValue - 1,
+            date.dayOfMonth
+        ).apply {
+            datePicker.maxDate = System.currentTimeMillis()
+        }.show()
+    }
 
     Column(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.background)
-            .verticalScroll(rememberScrollState())
-            .padding(20.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
+            .padding(horizontal = 16.dp)
     ) {
         Header(
-            eyebrow = "Daily Tracking · $today",
+            eyebrow = viewModel.t("attendanceRegister"),
             title = viewModel.t("attendance"),
-            subtitle = viewModel.t("markAttendanceSubtitle")
+            subtitle = viewModel.t("attendanceDerivedSubtitle")
         )
-
-        // Today summary cards
-        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-            StatCard(
-                label = viewModel.t("today").uppercase(),
-                value = "$todayTotal",
-                detail = viewModel.t("mealsServed"),
-                modifier = Modifier.weight(1f)
-            )
-            StatCard(
-                label = viewModel.t("rate").uppercase(),
-                value = "$attendanceRate%",
-                detail = "${selectedMeal.displayName} attendance",
-                tone = when {
-                    attendanceRate >= 80 -> BadgeTone.GREEN
-                    attendanceRate >= 50 -> BadgeTone.AMBER
-                    else -> BadgeTone.RED
-                },
-                modifier = Modifier.weight(1f)
-            )
-        }
-
-        // Meal selector
-        SectionHeading(title = viewModel.t("selectMeal"))
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .border(1.dp, colors.border, RoundedCornerShape(16.dp))
-                .background(colors.card)
-                .padding(6.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            Meal.entries.forEach { meal ->
-                val isSelected = selectedMeal == meal
-                val mealIcon = when (meal) {
-                    Meal.BREAKFAST -> Icons.Default.WbSunny
-                    Meal.LUNCH -> Icons.Default.Restaurant
-                    Meal.DINNER -> Icons.Default.Bedtime
-                }
-                val alreadyCount = attendance.count { it.date == today && it.meal == meal }
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .defaultMinSize(minHeight = 48.dp)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(if (isSelected) colors.primary else Color.Transparent)
-                        .semantics { role = Role.Tab }
-                        .clickable {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            selectedMeal = meal
-                        }
-                        .padding(vertical = 10.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(3.dp)) {
-                        Icon(
-                            mealIcon, null,
-                            tint = if (isSelected) colors.primaryForeground else colors.mutedForeground,
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Text(
-                            text = meal.displayName,
-                            fontSize = 12.sp,
-                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal,
-                            color = if (isSelected) colors.primaryForeground else colors.foreground
-                        )
-                        if (alreadyCount > 0) {
-                            Text(
-                                text = "$alreadyCount marked",
-                                fontSize = 10.sp,
-                                color = if (isSelected) colors.primaryForeground.copy(alpha = 0.8f) else colors.mutedForeground
-                            )
-                        }
-                    }
-                }
-            }
-        }
-
-        // Mark All / Clear All
-        SectionHeading(
-            title = "${selectedMeal.displayName} — ${activeCustomers.size} active members",
-            action = if (selected.size == activeCustomers.size) "Clear All" else "Mark All",
-            onActionClick = {
-                if (selected.size == activeCustomers.size) {
-                    selected = mutableSetOf()
-                } else {
-                    selected = activeCustomers.map { it.id }.toMutableSet()
-                }
-            }
+        ViewToggle(selectedView, colors, viewModel) { selectedView = it }
+        Spacer(Modifier.height(10.dp))
+        DateControls(
+            selectedDate = selectedDate,
+            today = today,
+            month = monthValue,
+            view = selectedView,
+            colors = colors,
+            viewModel = viewModel,
+            onPrevious = {
+                if (selectedView == AttendanceView.DAY) selectedDate = DateUtils.addDays(selectedDate, -1)
+                else month = DateUtils.previousYearMonth(month)
+            },
+            onNext = {
+                if (selectedView == AttendanceView.DAY) selectedDate = DateUtils.addDays(selectedDate, 1)
+                else month = DateUtils.nextYearMonth(month)
+            },
+            onToday = { selectedDate = today; month = today.take(7); selectedView = AttendanceView.DAY },
+            onDatePicker = ::openDatePicker,
+            canGoNext = selectedView == AttendanceView.MONTH || selectedDate < today
         )
-
-        // Customer list
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(19.dp))
-                .border(1.dp, colors.border, RoundedCornerShape(19.dp))
-                .background(colors.card)
-                .padding(horizontal = 14.dp)
-        ) {
-            if (activeCustomers.isEmpty()) {
-                EmptyState(
-                    icon = Icons.Default.People,
-                    title = viewModel.t("noActiveCustomers"),
-                    detail = viewModel.t("noActiveCustomersDetail")
-                )
-            } else {
-                activeCustomers.forEach { customer ->
-                    val isMarked = customer.id in selected
-                    val alreadySaved = customer.id in markedToday
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                selected = if (isMarked) {
-                                    (selected - customer.id).toMutableSet()
-                                } else {
-                                    (selected + customer.id).toMutableSet()
-                                }
-                            }
-                            .padding(vertical = 13.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(12.dp)
-                    ) {
-                        // Avatar / check indicator
-                        Box(
-                            modifier = Modifier
-                                .size(38.dp)
-                                .clip(RoundedCornerShape(13.dp))
-                                .background(if (isMarked) colors.primary else colors.secondary),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            if (isMarked) {
-                                Icon(Icons.Default.Check, null, tint = colors.primaryForeground, modifier = Modifier.size(20.dp))
-                            } else {
-                                Text(
-                                    text = customer.name.take(2).uppercase(),
-                                    color = colors.foreground,
-                                    fontSize = 13.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
-                            }
-                        }
-
-                        Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = customer.name,
-                                color = colors.foreground,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = customer.plan,
-                                color = colors.mutedForeground,
-                                fontSize = 11.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                        }
-
-                        if (alreadySaved) {
-                            Badge(label = viewModel.t("saved"), tone = BadgeTone.GREEN)
-                        }
-                    }
-                }
-            }
-        }
-
-        // Save button
-        if (activeCustomers.isNotEmpty()) {
-            PrimaryButton(
-                label = "Save ${selectedMeal.displayName} Attendance (${selected.size})",
-                icon = Icons.Default.Save,
-                onClick = {
-                    haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                    val toAdd = selected.toList()
-                    val toRemove = (markedToday - selected.toSet()).toList()
-
-                    // Mark newly selected
-                    if (toAdd.isNotEmpty()) {
-                        viewModel.markAttendanceBatch(toAdd, selectedMeal)
-                    }
-                    // Unmark deselected
-                    toRemove.forEach { customerId ->
-                        viewModel.unmarkAttendance(customerId, selectedMeal)
-                    }
-
-                    val msg = when {
-                        toAdd.isEmpty() && toRemove.isEmpty() -> "No changes"
-                        toAdd.isNotEmpty() && toRemove.isNotEmpty() ->
-                            "${toAdd.size} marked, ${toRemove.size} unmarked"
-                        toAdd.isNotEmpty() -> "${toAdd.size} marked for ${selectedMeal.displayName}"
-                        else -> "${toRemove.size} unmarked"
-                    }
-                    Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                }
+        Spacer(Modifier.height(10.dp))
+        MealTabs(selectedMeal, colors) { selectedMeal = it }
+        Spacer(Modifier.height(10.dp))
+        SummaryGrid(summary, colors, viewModel)
+        Spacer(Modifier.height(10.dp))
+        if (selectedView == AttendanceView.DAY) {
+            FormField(
+                label = viewModel.t("searchCustomers"),
+                value = search,
+                onValueChange = { search = it },
+                placeholder = viewModel.t("searchCustomersPlaceholder")
             )
-        }
-
-        // Today's full log
-        val todayLog = attendance.filter { it.date == today }
-        if (todayLog.isNotEmpty()) {
-            SectionHeading(title = viewModel.t("todaysLog"))
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(19.dp))
-                    .border(1.dp, colors.border, RoundedCornerShape(19.dp))
-                    .background(colors.card)
-                    .padding(horizontal = 14.dp)
+            FilterChips(statusFilter, colors, viewModel) { statusFilter = it }
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().weight(1f),
+                contentPadding = PaddingValues(bottom = 24.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                Meal.entries.forEach { meal ->
-                    val mealRecords = todayLog.filter { it.meal == meal }
-                    if (mealRecords.isNotEmpty()) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(vertical = 12.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(34.dp)
-                                    .clip(RoundedCornerShape(10.dp))
-                                    .background(colors.secondary),
-                                contentAlignment = Alignment.Center
-                            ) {
-                                val mealIcon = when (meal) {
-                                    Meal.BREAKFAST -> Icons.Default.WbSunny
-                                    Meal.LUNCH -> Icons.Default.Restaurant
-                                    Meal.DINNER -> Icons.Default.Bedtime
-                                }
-                                Icon(mealIcon, null, tint = colors.primary, modifier = Modifier.size(17.dp))
-                            }
-                            Text(
-                                text = meal.displayName,
-                                color = colors.foreground,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = "${mealRecords.size} / ${activeCustomers.size}",
-                                color = colors.mutedForeground,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Medium
-                            )
-                            Badge(
-                                label = "${if (activeCustomers.isNotEmpty()) (mealRecords.size * 100) / activeCustomers.size else 0}%",
-                                tone = when {
-                                    activeCustomers.isNotEmpty() && (mealRecords.size * 100) / activeCustomers.size >= 80 -> BadgeTone.GREEN
-                                    activeCustomers.isNotEmpty() && (mealRecords.size * 100) / activeCustomers.size >= 50 -> BadgeTone.AMBER
-                                    else -> BadgeTone.RED
-                                }
-                            )
+                items(filteredRows, key = { it.first.id }) { (customer, status) ->
+                    DayCustomerRow(customer, status, state.leaves, selectedDate, colors, viewModel)
+                }
+                if (filteredRows.isEmpty()) {
+                    item { EmptyState(Icons.Default.CalendarMonth, viewModel.t("noAttendanceCustomers"), viewModel.t("noAttendanceCustomersDetail")) }
+                }
+            }
+        } else {
+            MonthRegister(
+                month = monthValue,
+                customers = state.customers,
+                leaves = state.leaves,
+                matrix = monthMatrix,
+                today = today,
+                colors = colors,
+                viewModel = viewModel,
+                onDayClick = { date -> selectedDate = date; selectedView = AttendanceView.DAY }
+            )
+        }
+    }
+}
+
+@Composable
+private fun ViewToggle(selected: AttendanceView, colors: com.bhojnify.android.theme.BhojnifyColors, viewModel: MessViewModel, onSelect: (AttendanceView) -> Unit) {
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.card).border(1.dp, colors.border, RoundedCornerShape(14.dp)).padding(4.dp),
+        horizontalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        AttendanceView.entries.forEach { view ->
+            Box(
+                Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).background(if (selected == view) colors.primary else Color.Transparent)
+                    .clickable { onSelect(view) },
+                contentAlignment = Alignment.Center
+            ) { Text(if (view == AttendanceView.DAY) viewModel.t("dayView") else viewModel.t("monthView"), color = if (selected == view) colors.primaryForeground else colors.foreground, fontWeight = FontWeight.Bold) }
+        }
+    }
+}
+
+@Composable
+private fun DateControls(
+    selectedDate: String,
+    today: String,
+    month: YearMonth,
+    view: AttendanceView,
+    colors: com.bhojnify.android.theme.BhojnifyColors,
+    viewModel: MessViewModel,
+    onPrevious: () -> Unit,
+    onNext: () -> Unit,
+    onToday: () -> Unit,
+    onDatePicker: () -> Unit,
+    canGoNext: Boolean
+) {
+    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp), modifier = Modifier.fillMaxWidth()) {
+        SmallIconButton(Icons.Default.ChevronLeft, viewModel.t("previousDay"), colors) { onPrevious() }
+        Column(Modifier.weight(1f).clickable { onDatePicker() }, horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(if (view == AttendanceView.DAY) DateUtils.formatDateFull(selectedDate) else DateUtils.formatYearMonth(month.toString()), color = colors.foreground, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (view == AttendanceView.DAY) Text(viewModel.t("tapToChooseDate"), color = colors.mutedForeground, fontSize = 11.sp)
+        }
+        SmallIconButton(Icons.Default.ChevronRight, viewModel.t("nextDay"), colors, enabled = canGoNext) { onNext() }
+        Box(Modifier.heightIn(min = 48.dp).clip(RoundedCornerShape(12.dp)).background(colors.secondary).clickable { onToday() }.padding(horizontal = 10.dp), contentAlignment = Alignment.Center) {
+            Icon(Icons.Default.Today, null, tint = colors.primary, modifier = Modifier.size(18.dp))
+        }
+    }
+}
+
+@Composable
+private fun SmallIconButton(icon: androidx.compose.ui.graphics.vector.ImageVector, description: String, colors: com.bhojnify.android.theme.BhojnifyColors, enabled: Boolean = true, onClick: () -> Unit) {
+    Box(Modifier.size(48.dp).clip(RoundedCornerShape(12.dp)).background(if (enabled) colors.card else colors.muted.copy(alpha = .4f)).clickable(enabled = enabled, onClick = onClick), contentAlignment = Alignment.Center) {
+        Icon(icon, description, tint = if (enabled) colors.foreground else colors.mutedForeground)
+    }
+}
+
+@Composable
+private fun MealTabs(selected: Meal, colors: com.bhojnify.android.theme.BhojnifyColors, onSelect: (Meal) -> Unit) {
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.card).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+        listOf(Meal.LUNCH, Meal.DINNER).forEach { meal ->
+            Box(Modifier.weight(1f).heightIn(min = 48.dp).clip(RoundedCornerShape(10.dp)).background(if (selected == meal) colors.primary else Color.Transparent).clickable { onSelect(meal) }, contentAlignment = Alignment.Center) {
+                Text(meal.displayName, color = if (selected == meal) colors.primaryForeground else colors.foreground, fontWeight = FontWeight.Bold)
+            }
+        }
+    }
+}
+
+@Composable
+private fun SummaryGrid(summary: com.bhojnify.core.service.AttendanceSummary, colors: com.bhojnify.android.theme.BhojnifyColors, viewModel: MessViewModel) {
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatCard(viewModel.t("present"), summary.present.toString(), modifier = Modifier.weight(1f))
+            StatCard(viewModel.t("onLeave"), summary.onLeave.toString(), tone = BadgeTone.AMBER, modifier = Modifier.weight(1f))
+        }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            StatCard(viewModel.t("totalActive"), summary.totalActive.toString(), tone = BadgeTone.GRAY, modifier = Modifier.weight(1f))
+            StatCard(viewModel.t("attendanceRate"), "${summary.attendancePercent}%", modifier = Modifier.weight(1f))
+        }
+    }
+}
+
+@Composable
+private fun FilterChips(selected: AttendanceStatus?, colors: com.bhojnify.android.theme.BhojnifyColors, viewModel: MessViewModel, onSelect: (AttendanceStatus?) -> Unit) {
+    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        listOf(null to viewModel.t("all"), AttendanceStatus.PRESENT to viewModel.t("present"), AttendanceStatus.ON_LEAVE to viewModel.t("onLeave"), AttendanceStatus.NOT_ACTIVE to viewModel.t("notActive")).forEach { (status, label) ->
+            Box(Modifier.heightIn(min = 44.dp).clickable { onSelect(status) }, contentAlignment = Alignment.Center) { Badge(label, if (selected == status) BadgeTone.GREEN else BadgeTone.GRAY) }
+        }
+    }
+}
+
+@Composable
+private fun DayCustomerRow(customer: com.bhojnify.core.model.Customer, status: AttendanceStatus, leaves: List<com.bhojnify.core.model.LeaveRequest>, date: String, colors: com.bhojnify.android.theme.BhojnifyColors, viewModel: MessViewModel) {
+    val leave = leaves.firstOrNull { it.customerId == customer.id && it.status != LeaveStatus.DECLINED && date >= it.from && date <= (it.to ?: viewModel.today.value) }
+    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.card).padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        Box(Modifier.size(44.dp).clip(RoundedCornerShape(13.dp)).background(colors.secondary), contentAlignment = Alignment.Center) { Text(customer.name.take(1).uppercase(), color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 18.sp) }
+        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+            Text(customer.name, color = colors.foreground, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(customer.plan, color = colors.mutedForeground, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            if (leave != null) Text("${DateUtils.formatDate(leave.from)} - ${DateUtils.formatDate(leave.to ?: viewModel.today.value)}", color = colors.mutedForeground, fontSize = 11.sp)
+        }
+        Badge(statusLabel(status, viewModel), statusTone(status))
+    }
+}
+
+private fun statusLabel(status: AttendanceStatus, viewModel: MessViewModel) = when (status) {
+    AttendanceStatus.PRESENT -> viewModel.t("present")
+    AttendanceStatus.ON_LEAVE -> viewModel.t("onLeave")
+    AttendanceStatus.NOT_ACTIVE -> viewModel.t("notActive")
+    AttendanceStatus.NOT_IN_PLAN -> viewModel.t("notInPlan")
+}
+
+private fun statusTone(status: AttendanceStatus) = when (status) {
+    AttendanceStatus.PRESENT -> BadgeTone.GREEN
+    AttendanceStatus.ON_LEAVE -> BadgeTone.AMBER
+    else -> BadgeTone.GRAY
+}
+
+@Composable
+private fun MonthRegister(month: YearMonth, customers: List<com.bhojnify.core.model.Customer>, leaves: List<com.bhojnify.core.model.LeaveRequest>, matrix: Map<String, Map<String, AttendanceStatus>>, today: String, colors: com.bhojnify.android.theme.BhojnifyColors, viewModel: MessViewModel, onDayClick: (String) -> Unit) {
+    val horizontal = rememberScrollState()
+    val cellWidth = 42.dp
+    Column(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.card).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(viewModel.t("customer"), color = colors.foreground, fontWeight = FontWeight.Bold, modifier = Modifier.width(116.dp).padding(start = 10.dp))
+            Row(Modifier.horizontalScroll(horizontal)) {
+                (1..month.lengthOfMonth()).forEach { day ->
+                    val date = month.atDay(day).toString()
+                    Column(Modifier.width(cellWidth).clickable { onDayClick(date) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                        Text(day.toString(), color = if (date == today) colors.primary else colors.foreground, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                        Text(month.atDay(day).dayOfWeek.name.take(1), color = colors.mutedForeground, fontSize = 10.sp)
+                    }
+                }
+            }
+        }
+        LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            items(customers, key = { it.id }) { customer ->
+                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.card).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(customer.name, color = colors.foreground, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(116.dp).padding(start = 10.dp))
+                    Row(Modifier.horizontalScroll(rememberScrollState())) {
+                        val values = matrix[customer.id].orEmpty()
+                        (1..month.lengthOfMonth()).forEach { day ->
+                            val date = month.atDay(day).toString()
+                            MonthCell(values[date], date == today, cellWidth, colors)
                         }
                     }
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun MonthCell(status: AttendanceStatus?, isToday: Boolean, width: androidx.compose.ui.unit.Dp, colors: com.bhojnify.android.theme.BhojnifyColors) {
+    val (label, color) = when (status) {
+        AttendanceStatus.PRESENT -> "●" to colors.primary
+        AttendanceStatus.ON_LEAVE -> "L" to colors.accent
+        AttendanceStatus.NOT_ACTIVE -> "–" to colors.mutedForeground
+        AttendanceStatus.NOT_IN_PLAN -> "–" to colors.mutedForeground
+        null -> "–" to colors.mutedForeground
+    }
+    Box(Modifier.width(width).height(36.dp).padding(3.dp).clip(RoundedCornerShape(8.dp)).background(if (isToday) colors.secondary else Color.Transparent), contentAlignment = Alignment.Center) {
+        Text(label, color = color, fontWeight = FontWeight.Bold, fontSize = 15.sp)
     }
 }

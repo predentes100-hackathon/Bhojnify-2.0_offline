@@ -11,6 +11,8 @@ class InMemoryMessRepository(
     initialState: MessState = MessState.defaultInitialState()
 ) : MessRepository {
 
+    override val persistError: StateFlow<String?> = kotlinx.coroutines.flow.MutableStateFlow(null)
+
     private val mutex = Mutex()
     private val _stateFlow = MutableStateFlow(initialState)
     override val stateFlow: StateFlow<MessState> = _stateFlow.asStateFlow()
@@ -36,4 +38,6 @@ class InMemoryMessRepository(
         _stateFlow.value = defaultState
         defaultState
     }
+
+    override suspend fun retryPersist(): Boolean = true
 }

@@ -36,6 +36,8 @@ import com.bhojnify.android.navigation.Routes
 import com.bhojnify.android.theme.BhojnifyTheme
 import com.bhojnify.android.viewmodel.MessViewModel
 import com.bhojnify.core.i18n.Language
+import java.time.LocalDateTime
+import java.time.format.DateTimeFormatter
 
 @Composable
 fun ProfileScreen(navController: NavController, viewModel: MessViewModel) {
@@ -419,7 +421,7 @@ fun ProfileScreen(navController: NavController, viewModel: MessViewModel) {
 
             val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
                 uri?.let { fileUri ->
-                    val importedState = com.bhojnify.android.utils.BackupManager.importData(context, fileUri)
+                    val importedState = com.bhojnify.android.utils.BackupManager.importData(context, fileUri, state)
                     if (importedState != null) {
                         viewModel.replaceState(importedState)
                         Toast.makeText(context, viewModel.t("dataImportSuccess"), Toast.LENGTH_SHORT).show()
@@ -438,7 +440,7 @@ fun ProfileScreen(navController: NavController, viewModel: MessViewModel) {
                         .weight(1f)
                         .clip(RoundedCornerShape(12.dp))
                         .background(colors.secondary)
-                        .clickable { exportLauncher.launch("messmate_backup_${System.currentTimeMillis()}.json") }
+                     .clickable { exportLauncher.launch("messmate_backup_${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmm"))}.json") }
                         .padding(14.dp),
                     contentAlignment = Alignment.Center
                 ) {

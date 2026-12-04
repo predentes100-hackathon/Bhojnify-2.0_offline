@@ -13,8 +13,8 @@ android {
         applicationId = "com.bhojnify.android"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 2
+        versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -38,12 +38,6 @@ android {
                 storePassword = keystorePassword
                 this.keyAlias = keyAlias
                 this.keyPassword = keyPassword
-            } else {
-                val debugConfig = signingConfigs.getByName("debug")
-                storeFile = debugConfig.storeFile
-                storePassword = debugConfig.storePassword
-                this.keyAlias = debugConfig.keyAlias
-                this.keyPassword = debugConfig.keyPassword
             }
         }
     }
@@ -71,6 +65,17 @@ android {
 
     buildFeatures {
         compose = true
+    }
+}
+
+gradle.taskGraph.whenReady {
+    if (allTasks.any { it.path.contains("assembleRelease") || it.path.contains("bundleRelease") }) {
+        val required = listOf(
+            "BHOJNIFY_RELEASE_KEYSTORE", "BHOJNIFY_RELEASE_KEYSTORE_PASSWORD",
+            "BHOJNIFY_RELEASE_KEY_ALIAS", "BHOJNIFY_RELEASE_KEY_PASSWORD"
+        )
+        val missing = required.filter { (project.findProperty(it) as? String).isNullOrBlank() && System.getenv(it).isNullOrBlank() }
+        if (missing.isNotEmpty()) error("Release signing properties are missing: ${missing.joinToString()}")
     }
 }
 
