@@ -31,5 +31,10 @@ data class Customer(
     val phone: String,
     val imageUri: String? = null,
     val amount: Double? = null,
-    val lastRenewedAt: String? = null
+    val lastRenewedAt: String? = null,
+    val validityDays: Int? = null,
+    val maxLeaveDays: Int? = null
 )
+
+fun Customer.effectiveValidityDays(policies: OwnerPolicies): Int = validityDays ?: policies.maxPlanValidityDays
+fun Customer.effectiveMaxLeaveDays(policies: OwnerPolicies): Int = maxLeaveDays ?: policies.maxLeaveDays

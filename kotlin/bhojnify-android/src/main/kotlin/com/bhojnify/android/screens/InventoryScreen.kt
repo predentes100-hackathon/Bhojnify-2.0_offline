@@ -40,7 +40,7 @@ fun InventoryScreen(navController: NavController, viewModel: MessViewModel) {
 
     val inventory = state.inventory
     val reminders = state.reminders
-    val currentDate = LocalDate.now().toString()
+    val currentDate by viewModel.today.collectAsStateWithLifecycle()
 
     var name by remember { mutableStateOf("") }
     var quantity by remember { mutableStateOf("") }

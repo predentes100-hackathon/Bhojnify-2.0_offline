@@ -25,7 +25,7 @@ kotlin/
 │   ├── src/main/kotlin/com/bhojnify/server/
 │   │   ├── plugins/        # Routing, ContentNegotiation (JSON), CORS, CallLogging
 │   │   ├── routes/         # Healthcheck and RESTful CRUD endpoints (/api/state, /customers, /leaves, etc.)
-│   │   └── Application.kt  # Server entry point running on port 8080
+│   │   └── Application.kt  # Server entry point running on PORT or 5000
 │   └── src/main/resources/ # application.conf and logback.xml
 │
 ├── bhojnify-android/       # Modern Android application built with Jetpack Compose & Material 3
@@ -62,7 +62,7 @@ kotlin/
 
 ## 🌐 2. Ktor REST API (`:bhojnify-server`)
 
-Provides high-performance asynchronous HTTP microservice endpoints running on port `8080`:
+Provides high-performance asynchronous HTTP microservice endpoints running on port `PORT` or `5000`:
 
 | Endpoint | Method | Description |
 | :--- | :--- | :--- |
@@ -137,8 +137,8 @@ gradlew.bat test
 ```
 Once started, test endpoints via cURL or browser:
 ```bash
-curl http://localhost:8080/health
-curl http://localhost:8080/api/state
+curl http://localhost:5000/health
+curl http://localhost:5000/api/state
 ```
 
 ### 4. Build Android Debug APK

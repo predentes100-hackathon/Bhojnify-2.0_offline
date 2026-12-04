@@ -63,7 +63,11 @@ fun main(args: Array<String>) = runBlocking {
         payments = state.payments,
         expenses = state.expenses,
         inventory = state.inventory,
-        attendanceCount = state.attendance.size
+        attendanceCount = state.customers.sumOf { customer ->
+            listOf(com.bhojnify.core.model.Meal.LUNCH, com.bhojnify.core.model.Meal.DINNER).sumOf { meal ->
+                com.bhojnify.core.service.AttendanceCalculator.summaryFor(com.bhojnify.core.service.DateUtils.todayString(), meal, listOf(customer), state.leaves).present
+            }
+        }
     )
     println("  • Total Revenue  : ₹${"%,.2f".format(report.totalRevenue)}")
     println("  • Total Expenses : ₹${"%,.2f".format(report.totalExpenses)}")

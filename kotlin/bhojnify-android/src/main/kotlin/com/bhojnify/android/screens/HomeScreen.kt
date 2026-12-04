@@ -37,15 +37,14 @@ fun HomeScreen(navController: NavController, viewModel: MessViewModel) {
 
     val profile = state.profile
     val inventory = state.inventory
-    val attendance = state.attendance
     val expenses = state.expenses
     val payments = state.payments
     val reminders = state.reminders
     val customers = state.customers
 
-    val todayLabel = remember { DateUtils.todayString() }
-    val currentDate = remember { LocalDate.now().toString() }
-    val currentYearMonth = remember { DateUtils.currentYearMonth() }
+    val todayLabel by viewModel.today.collectAsStateWithLifecycle()
+    val currentDate = todayLabel
+    val currentYearMonth = todayLabel.take(7)
 
     val lowStock = remember(inventory) { inventory.filter { it.quantity <= it.minimum } }
     val revenue = remember(payments, currentYearMonth) {
@@ -56,7 +55,11 @@ fun HomeScreen(navController: NavController, viewModel: MessViewModel) {
     }
     val dueReminders = remember(reminders, currentDate) { reminders.filter { it.dueDate <= currentDate } }
 
-    val todayMealsCount = remember(attendance, todayLabel) { attendance.count { it.date == todayLabel } }
+    val todayMealsCount = remember(customers, state.leaves, todayLabel) {
+        listOf(com.bhojnify.core.model.Meal.LUNCH, com.bhojnify.core.model.Meal.DINNER).sumOf { meal ->
+            com.bhojnify.core.service.AttendanceCalculator.summaryFor(todayLabel, meal, customers, state.leaves).present
+        }
+    }
     val activeCustomerCount = remember(customers) { customers.count { !DateUtils.getExpiryInfo(it.expiryDate).isExpired } }
     val todayAttendanceRate = remember(activeCustomerCount, todayMealsCount) {
         if (activeCustomerCount > 0) (todayMealsCount * 100) / (activeCustomerCount * 3) else 0

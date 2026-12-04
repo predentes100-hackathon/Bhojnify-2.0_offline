@@ -38,7 +38,7 @@ fun MenuScreen(navController: NavController, viewModel: MessViewModel) {
     val context = LocalContext.current
 
     val menus = state.menus
-    val todayStr = remember { LocalDate.now().toString() }
+    val todayStr by viewModel.today.collectAsStateWithLifecycle()
     val tomorrowStr = remember(todayStr) { DateUtils.addDays(todayStr, 1) }
 
     var selectedDate by remember { mutableStateOf(todayStr) }

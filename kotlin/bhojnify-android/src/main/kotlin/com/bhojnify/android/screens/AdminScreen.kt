@@ -37,7 +37,6 @@ fun AdminScreen(navController: NavController, viewModel: MessViewModel) {
 
     val profile = state.profile
     val inventory = state.inventory
-    val attendance = state.attendance
     val customers = state.customers
     val leaves = state.leaves
     val payments = state.payments
@@ -46,14 +45,16 @@ fun AdminScreen(navController: NavController, viewModel: MessViewModel) {
 
     val pendingLeaves = leaves.filter { it.status == LeaveStatus.PENDING }
     val lowStock = inventory.filter { it.quantity <= it.minimum }
-    val currentYearMonth = DateUtils.currentYearMonth()
+    val today by viewModel.today.collectAsStateWithLifecycle()
+    val currentYearMonth = today.take(7)
     val revenue = payments.filter { it.date.startsWith(currentYearMonth) }.sumOf { it.amount }
     val spend = expenses.filter { it.date.startsWith(currentYearMonth) }.sumOf { it.amount }
-    val today = DateUtils.todayString()
     val activeCustomerCount = customers.count { !DateUtils.getExpiryInfo(it.expiryDate).isExpired }
-    val todayAttendanceCount = attendance.count { it.date == today }
+    val todayAttendanceCount = listOf(com.bhojnify.core.model.Meal.LUNCH, com.bhojnify.core.model.Meal.DINNER).sumOf { meal ->
+        com.bhojnify.core.service.AttendanceCalculator.summaryFor(today, meal, customers, leaves).present
+    }
     val todayAttendanceRate = if (activeCustomerCount > 0) {
-        (todayAttendanceCount * 100) / (activeCustomerCount * 3)
+        (todayAttendanceCount * 100) / (activeCustomerCount * 2)
     } else 0
 
     Column(

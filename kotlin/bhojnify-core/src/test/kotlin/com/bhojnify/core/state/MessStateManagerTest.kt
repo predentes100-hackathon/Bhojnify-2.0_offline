@@ -16,6 +16,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertTrue
 
 @OptIn(ExperimentalCoroutinesApi::class)
 class MessStateManagerTest {
@@ -49,7 +50,8 @@ class MessStateManagerTest {
             customerId = customerId,
             from = "2026-09-10",
             to = null,
-            reason = "Going home"
+            reason = "Going home",
+            overrideLimit = true
         )
 
         val leaveId = classUnderTest.state.value.leaves.first().id
@@ -108,9 +110,8 @@ class MessStateManagerTest {
 
     @Test
     fun `payment amount must be positive`() {
-        assertFailsWith<IllegalArgumentException> {
-            classUnderTest.addPayment(0.0, "UPI", "Invalid")
-        }
+        classUnderTest.addPayment(0.0, "UPI", "Invalid")
+        assertTrue(classUnderTest.state.value.payments.isEmpty())
     }
 
     @Test

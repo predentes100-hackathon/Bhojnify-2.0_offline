@@ -44,7 +44,7 @@ fun LeaveScreen(navController: NavController, viewModel: MessViewModel) {
 
     val customers = state.customers
     val leaves = state.leaves
-    val todayStr = LocalDate.now().toString()
+    val todayStr by viewModel.today.collectAsStateWithLifecycle()
 
     var showForm by remember { mutableStateOf(false) }
     var editingLeaveId by remember { mutableStateOf<String?>(null) }
@@ -52,17 +52,33 @@ fun LeaveScreen(navController: NavController, viewModel: MessViewModel) {
     var from by remember { mutableStateOf(todayStr) }
     var to by remember { mutableStateOf("") }
     var note by remember { mutableStateOf("") }
+    var overrideLimit by remember { mutableStateOf(false) }
 
     var completingLeaveId by remember { mutableStateOf<String?>(null) }
     var returnDateInput by remember { mutableStateOf(todayStr) }
 
     val pendingLeaves = leaves.filter { it.status == LeaveStatus.PENDING || it.to == null }
+    val selectedCustomer = customers.find { it.id == customerId }
+    val usedLeaveDays = selectedCustomer?.let { customer ->
+        val start = customer.lastRenewedAt ?: customer.joiningDate
+        leaves.filter { it.customerId == customer.id && it.status != LeaveStatus.DECLINED }.sumOf {
+            val end = minOf(it.to ?: todayStr, todayStr)
+            if (end < start) 0L else DateUtils.daysBetween(maxOf(it.from, start), end) + 1
+        }
+    } ?: 0L
+    val maxLeaveDays = selectedCustomer?.maxLeaveDays ?: state.policies.maxLeaveDays
+    val projectedLeaveDays = run {
+        val cycleStart = selectedCustomer?.lastRenewedAt ?: selectedCustomer?.joiningDate ?: from
+        val end = minOf(to.trim().ifEmpty { todayStr }, todayStr)
+        if (end < cycleStart) 0L else DateUtils.daysBetween(maxOf(from.trim(), cycleStart), end) + 1
+    }
 
     val resetForm = {
         customerId = customers.firstOrNull()?.id ?: ""
         from = todayStr
         to = ""
         note = ""
+        overrideLimit = false
         editingLeaveId = null
         showForm = false
     }
@@ -72,12 +88,20 @@ fun LeaveScreen(navController: NavController, viewModel: MessViewModel) {
             Toast.makeText(context, viewModel.t("leaveRequiredMessage"), Toast.LENGTH_SHORT).show()
         } else {
             val toDate = to.trim().ifEmpty { null }
-            if (editingLeaveId != null) {
-                viewModel.updateLeave(editingLeaveId!!, from.trim(), toDate, note.trim(), customerId)
+            val start = selectedCustomer?.lastRenewedAt ?: selectedCustomer?.joiningDate ?: from.trim()
+            val end = minOf(toDate ?: todayStr, todayStr)
+            val newDays = if (end < start) 0L else DateUtils.daysBetween(maxOf(from.trim(), start), end) + 1
+            val exceedsLimit = usedLeaveDays + newDays > maxLeaveDays
+            if (exceedsLimit && !overrideLimit) {
+                Toast.makeText(context, viewModel.t("leaveLimitExceeded"), Toast.LENGTH_SHORT).show()
             } else {
-                viewModel.addLeave(customerId, from.trim(), toDate, note.trim())
+                if (editingLeaveId != null) {
+                    viewModel.updateLeave(editingLeaveId!!, from.trim(), toDate, note.trim(), customerId, overrideLimit)
+                } else {
+                    viewModel.addLeave(customerId, from.trim(), toDate, note.trim(), overrideLimit)
+                }
+                resetForm()
             }
-            resetForm()
         }
     }
 
@@ -198,6 +222,20 @@ fun LeaveScreen(navController: NavController, viewModel: MessViewModel) {
                     )
 
                     Text(text = viewModel.t("selectCustomer"), color = colors.foreground, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                    Text(text = viewModel.t("leaveUsedOf", mapOf("used" to usedLeaveDays, "max" to maxLeaveDays)), color = colors.mutedForeground, fontSize = 12.sp)
+                    if (usedLeaveDays + projectedLeaveDays > maxLeaveDays || overrideLimit) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.accent.copy(alpha = 0.18f)).padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Switch(checked = overrideLimit, onCheckedChange = { overrideLimit = it })
+                            Column(Modifier.weight(1f)) {
+                                Text(viewModel.t("overrideLeaveLimit"), color = colors.foreground, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                                Text(viewModel.t("overrideLeaveLimitDetail"), color = colors.mutedForeground, fontSize = 11.sp)
+                            }
+                        }
+                    }
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         customers.forEach { customer ->
                             val isSelected = customerId == customer.id

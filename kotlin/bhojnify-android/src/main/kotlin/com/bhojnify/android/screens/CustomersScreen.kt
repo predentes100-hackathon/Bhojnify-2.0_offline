@@ -62,6 +62,7 @@ import com.bhojnify.core.model.Customer
 import com.bhojnify.core.model.CustomerPaymentStatus
 import com.bhojnify.core.model.MessPlans
 import com.bhojnify.core.service.DateUtils
+import com.bhojnify.android.utils.PhotoStorage
 
 enum class CustomerFilter { ALL, ACTIVE, EXPIRING, EXPIRED, UNPAID }
 enum class CustomerSortBy { NAME, JOINING_DATE_NEWEST, JOINING_DATE_OLDEST, EXPIRY_DATE_EARLIEST, EXPIRY_DATE_LATEST }
@@ -84,7 +85,7 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
     var customerToDelete by remember { mutableStateOf<Customer?>(null) }
 
     val customers = state.customers
-    val todayStr = DateUtils.todayString()
+    val todayStr by viewModel.today.collectAsStateWithLifecycle()
 
     // Search & Filter & Sort State
     var searchQuery by remember { mutableStateOf("") }
@@ -104,6 +105,8 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
     var phone by remember { mutableStateOf("") }
     var paymentStatus by remember { mutableStateOf(CustomerPaymentStatus.PAID) }
     var initialAmount by remember { mutableStateOf("") }
+    var validityDays by remember { mutableStateOf(state.policies.maxPlanValidityDays.toString()) }
+    var maxLeaveDays by remember { mutableStateOf(state.policies.maxLeaveDays.toString()) }
     var selectedImageUri by remember { mutableStateOf<Uri?>(null) }
 
     // Customer Detail Dialog State
@@ -118,6 +121,11 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
     var editPaymentStatus by remember { mutableStateOf(CustomerPaymentStatus.PAID) }
     var markPaidAmount by remember { mutableStateOf("") }
     var showMarkPaidDialog by remember { mutableStateOf<Customer?>(null) }
+    var renewCustomer by remember { mutableStateOf<Customer?>(null) }
+    var renewalDuration by remember { mutableStateOf("30") }
+    var renewalValidity by remember { mutableStateOf("") }
+    var renewalMaxLeave by remember { mutableStateOf("") }
+    var renewalAmount by remember { mutableStateOf("") }
 
     // Image Picker Launcher
     val galleryLauncher = rememberLauncherForActivityResult(
@@ -148,13 +156,19 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
         val cleanExpiry = expiryDate.trim()
         val cleanPhone = phone.trim()
         val cleanName = name.trim()
+        val validity = validityDays.toIntOrNull()
+        val maxLeave = maxLeaveDays.toIntOrNull()
 
         if (cleanName.isEmpty() || finalPlan.isEmpty() || cleanJoining.isEmpty() || cleanExpiry.isEmpty() || cleanPhone.isEmpty()) {
             Toast.makeText(context, viewModel.t("customerRequiredMessage"), Toast.LENGTH_SHORT).show()
         } else if (!isValidDate(cleanJoining) || !isValidDate(cleanExpiry)) {
             Toast.makeText(context, viewModel.t("invalidDate"), Toast.LENGTH_SHORT).show()
+        } else if (validity == null || validity <= 0 || maxLeave == null || maxLeave < 0) {
+            Toast.makeText(context, viewModel.t("invalidNumber"), Toast.LENGTH_SHORT).show()
         } else if (DateUtils.parseDate(cleanExpiry).isBefore(DateUtils.parseDate(cleanJoining))) {
             Toast.makeText(context, viewModel.t("expiryBeforeJoining"), Toast.LENGTH_SHORT).show()
+        } else if (DateUtils.parseDate(cleanExpiry).isAfter(DateUtils.parseDate(DateUtils.addDays(cleanJoining, validity.toLong())))) {
+            Toast.makeText(context, viewModel.t("validityExceeded"), Toast.LENGTH_SHORT).show()
         } else {
             viewModel.addCustomer(
                 name = cleanName,
@@ -163,8 +177,10 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
                 expiryDate = cleanExpiry,
                 phone = cleanPhone,
                 paymentStatus = paymentStatus,
-                imageUri = selectedImageUri?.toString(),
+                imageUri = selectedImageUri?.let { PhotoStorage.copyToAppStorage(context, it) },
                 initialAmount = initialAmount.toDoubleOrNull()
+                ,validityDays = validity
+                ,maxLeaveDays = maxLeave
             )
             name = ""
             selectedPlan = plans.first()
@@ -174,6 +190,8 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
             phone = ""
             paymentStatus = CustomerPaymentStatus.PAID
             initialAmount = ""
+            validityDays = state.policies.maxPlanValidityDays.toString()
+            maxLeaveDays = state.policies.maxLeaveDays.toString()
             selectedImageUri = null
             showAddDialog = false
             formSubmitted = false
@@ -722,20 +740,11 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
                             }
                         },
                         onRenewClick = {
-                            val prevCustomer = customer
-                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                            viewModel.renewCustomerPlan(customer.id)
-                            scope.launch {
-                                val result = snackbarHostState.showSnackbar(
-                                    message = viewModel.t("planRenewedFor", mapOf("name" to customer.name)),
-                                    actionLabel = viewModel.t("undo"),
-                                    duration = SnackbarDuration.Short
-                                )
-                                if (result == SnackbarResult.ActionPerformed) {
-                                    viewModel.updateCustomer(prevCustomer.id, prevCustomer)
-                                    snackbarHostState.showSnackbar(viewModel.t("planRenewalUndone"))
-                                }
-                            }
+                            renewCustomer = customer
+                            renewalValidity = (customer.validityDays ?: state.policies.maxPlanValidityDays).toString()
+                            renewalMaxLeave = (customer.maxLeaveDays ?: state.policies.maxLeaveDays).toString()
+                            renewalDuration = minOf(30, renewalValidity.toIntOrNull() ?: 30).toString()
+                            renewalAmount = ""
                         }
                     )
                 }
@@ -912,6 +921,8 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
 
                     FormField(label = viewModel.t("joiningDate"), value = joiningDate, onValueChange = { joiningDate = it }, placeholder = "YYYY-MM-DD")
                     FormField(label = viewModel.t("expiryDate"), value = expiryDate, onValueChange = { expiryDate = it }, placeholder = "YYYY-MM-DD")
+                    FormField(label = viewModel.t("maxPlanValidity"), value = validityDays, onValueChange = { validityDays = it }, placeholder = "40", keyboardType = KeyboardType.Number)
+                    FormField(label = viewModel.t("maxLeave"), value = maxLeaveDays, onValueChange = { maxLeaveDays = it }, placeholder = "10", keyboardType = KeyboardType.Number)
                     FormField(
                         label = viewModel.t("customerPhone"),
                         value = phone,
@@ -1150,8 +1161,11 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
 
                         Button(
                             onClick = {
-                                viewModel.renewCustomerPlan(customer.id)
-                                Toast.makeText(context, viewModel.t("planRenewedSuccess"), Toast.LENGTH_SHORT).show()
+                                renewCustomer = customer
+                                renewalValidity = (customer.validityDays ?: state.policies.maxPlanValidityDays).toString()
+                                renewalMaxLeave = (customer.maxLeaveDays ?: state.policies.maxLeaveDays).toString()
+                                renewalDuration = minOf(30, renewalValidity.toIntOrNull() ?: 30).toString()
+                                renewalAmount = ""
                                 selectedCustomerForDetails = null
                             },
                             modifier = Modifier.fillMaxWidth().height(44.dp),
@@ -1261,6 +1275,7 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
                 TextButton(
                     onClick = {
                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        PhotoStorage.delete(context, toDel.imageUri)
                         viewModel.deleteCustomer(toDel.id)
                         scope.launch {
                             snackbarHostState.showSnackbar(viewModel.t("customerRemoved"))
@@ -1306,6 +1321,43 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
             }
         }
     }
+
+    renewCustomer?.let { customer ->
+        Dialog(onDismissRequest = { renewCustomer = null }) {
+            Surface(shape = RoundedCornerShape(22.dp), color = colors.card, modifier = Modifier.fillMaxWidth().wrapContentHeight()) {
+                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Text(viewModel.t("renewPlan"), color = colors.foreground, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text(viewModel.t("renewCustomerPrompt", mapOf("name" to customer.name)), color = colors.mutedForeground, fontSize = 12.sp)
+                    FormField(viewModel.t("renewalDuration"), renewalDuration, { renewalDuration = it }, "30", KeyboardType.Number)
+                    FormField(viewModel.t("maxPlanValidity"), renewalValidity, { renewalValidity = it }, "40", KeyboardType.Number)
+                    FormField(viewModel.t("maxLeave"), renewalMaxLeave, { renewalMaxLeave = it }, "10", KeyboardType.Number)
+                    FormField(viewModel.t("optionalAmount"), renewalAmount, { renewalAmount = it }, viewModel.t("optionalAmount"), KeyboardType.Number)
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                        Button(onClick = { renewCustomer = null }, Modifier.weight(1f).height(46.dp), colors = ButtonDefaults.buttonColors(containerColor = colors.secondary, contentColor = colors.foreground), shape = RoundedCornerShape(13.dp)) { Text(viewModel.t("cancel")) }
+                        Button(onClick = {
+                            val duration = renewalDuration.toLongOrNull()
+                            val validity = renewalValidity.toIntOrNull()
+                            val leaveDays = renewalMaxLeave.toIntOrNull()
+                            if (duration == null || validity == null || leaveDays == null || duration <= 0 || duration > validity) {
+                                Toast.makeText(context, viewModel.t("renewalInvalid"), Toast.LENGTH_SHORT).show()
+                            } else {
+                                val previous = customer
+                                viewModel.renewCustomerPlan(customer.id, duration, renewalAmount.toDoubleOrNull(), validity, leaveDays)
+                                renewCustomer = null
+                                scope.launch {
+                                    val result = snackbarHostState.showSnackbar(message = viewModel.t("planRenewedFor", mapOf("name" to customer.name)), actionLabel = viewModel.t("undo"), duration = SnackbarDuration.Short)
+                                    if (result == SnackbarResult.ActionPerformed) {
+                                        viewModel.updateCustomer(previous.id, previous)
+                                        snackbarHostState.showSnackbar(viewModel.t("planRenewalUndone"))
+                                    }
+                                }
+                            }
+                        }, Modifier.weight(2f).height(46.dp), colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = colors.primaryForeground), shape = RoundedCornerShape(13.dp)) { Text(viewModel.t("renewPlan"), fontWeight = FontWeight.Bold) }
+                    }
+                }
+            }
+        }
+    }
 }
 
 private fun sortableDateKey(dateStr: String): String {
@@ -1338,7 +1390,7 @@ fun CustomerAvatar(
     if (!imageUri.isNullOrEmpty()) {
         AsyncImage(
             model = ImageRequest.Builder(context)
-                .data(imageUri)
+                .data(PhotoStorage.resolve(context, imageUri))
                 .crossfade(true)
                 .size((size.value * 3).toInt())
                 .build(),
