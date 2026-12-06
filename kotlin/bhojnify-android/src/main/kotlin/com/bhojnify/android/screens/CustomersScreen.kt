@@ -67,6 +67,7 @@ import com.bhojnify.android.utils.PhotoStorage
 enum class CustomerFilter { ALL, ACTIVE, EXPIRING, EXPIRED, UNPAID }
 enum class CustomerSortBy { NAME, JOINING_DATE_NEWEST, JOINING_DATE_OLDEST, EXPIRY_DATE_EARLIEST, EXPIRY_DATE_LATEST }
 enum class CustomerViewMode { LIST, REGISTER }
+enum class WhatsAppTemplate { NEW_REGISTRATION, REMAINING_DAYS, PLAN_EXPIRED }
 
 private fun isValidDate(dateStr: String): Boolean {
     val trimmed = dateStr.trim()
@@ -127,6 +128,9 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
     var renewalMaxLeave by remember { mutableStateOf("") }
     var renewalAmount by remember { mutableStateOf("") }
     var renewalStartDate by remember { mutableStateOf(todayStr) }
+
+    // WhatsApp Template Dialog State
+    var showWhatsAppTemplateDialog by remember { mutableStateOf<Customer?>(null) }
 
     // Image Picker Launcher
     val galleryLauncher = rememberLauncherForActivityResult(
@@ -197,6 +201,71 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
             showAddDialog = false
             formSubmitted = false
             Toast.makeText(context, viewModel.t("customerRegisteredSuccess"), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // WhatsApp Message Template Generators
+    fun generateNewRegistrationMessage(customer: Customer, viewModel: MessViewModel): String {
+        val messName = state.profile.messName.ifEmpty { viewModel.t("yourMess") }
+        val plan = customer.plan
+        val joiningDate = customer.joiningDate
+        val expiryDate = customer.expiryDate
+        val validityDays = customer.validityDays ?: state.policies.maxPlanValidityDays
+        return buildString {
+            append("Hello ${customer.name}!\n\n")
+            append("Welcome to ${messName}! 🍛\n\n")
+            append("Your meal plan has been registered:\n")
+            append("📋 Plan: $plan\n")
+            append("📅 Joining Date: $joiningDate\n")
+            append("📅 Expiry Date: $expiryDate\n")
+            append("⏱ Validity: $validityDays days\n\n")
+            append("Your payment status: ${viewModel.localized(customer.paymentStatus.displayName)}\n\n")
+            append("Thank you for choosing us! For any queries, feel free to contact us.\n")
+            append("Team $messName")
+        }
+    }
+
+    fun generateRemainingDaysMessage(customer: Customer, viewModel: MessViewModel): String {
+        val today = todayStr
+        val info = DateUtils.getExpiryInfo(customer.expiryDate, today)
+        val daysRemaining = info.daysRemaining
+        val messName = state.profile.messName.ifEmpty { viewModel.t("yourMess") }
+        val plan = customer.plan
+        val expiryDate = customer.expiryDate
+        val statusText = when {
+            info.isExpired -> viewModel.t("expired")
+            daysRemaining == 0L -> viewModel.t("expiresToday")
+            info.isExpiringSoon -> viewModel.t("expiresInDays", mapOf("days" to daysRemaining))
+            else -> viewModel.t("daysLeft", mapOf("days" to daysRemaining))
+        }
+        return buildString {
+            append("Hello ${customer.name}!\n\n")
+            append("📋 Plan: $plan\n")
+            append("📅 Expiry Date: $expiryDate\n")
+            append("📊 Status: $statusText\n\n")
+            append("This is a reminder from $messName about your meal plan subscription.\n")
+            append("Please renew your plan before expiry to continue uninterrupted meals.\n\n")
+            append("For renewal or queries, contact us.\n")
+            append("Team $messName")
+        }
+    }
+
+    fun generatePlanExpiredMessage(customer: Customer, viewModel: MessViewModel): String {
+        val messName = state.profile.messName.ifEmpty { viewModel.t("yourMess") }
+        val plan = customer.plan
+        val expiryDate = customer.expiryDate
+        val today = todayStr
+        val info = DateUtils.getExpiryInfo(customer.expiryDate, today)
+        val daysOverdue = (-info.daysRemaining).coerceAtLeast(0)
+        return buildString {
+            append("Hello ${customer.name}!\n\n")
+            append("⚠️ URGENT: Your meal plan has expired!\n\n")
+            append("📋 Plan: $plan\n")
+            append("📅 Expired on: $expiryDate\n")
+            append("📆 Days overdue: $daysOverdue\n\n")
+            append("Your meal services have been paused. To resume, please renew your plan immediately.\n\n")
+            append("Contact $messName for renewal options and payment.\n\n")
+            append("Team $messName")
         }
     }
 
@@ -732,18 +801,7 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
                             }
                         },
                         onWhatsAppClick = {
-                            try {
-                                val cleanPhone = customer.phone.replace(Regex("[^0-9]"), "").let {
-                                    if (it.length == 10) "91$it" else it
-                                }
-                                val url = "https://wa.me/$cleanPhone?text=Hello%20${Uri.encode(customer.name)}"
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                context.startActivity(intent)
-                            } catch (e: ActivityNotFoundException) {
-                                Toast.makeText(context, "WhatsApp is not installed", Toast.LENGTH_SHORT).show()
-                            } catch (e: Exception) {
-                                Toast.makeText(context, "Unable to open WhatsApp", Toast.LENGTH_SHORT).show()
-                            }
+                            showWhatsAppTemplateDialog = customer
                         },
                         onRenewClick = {
                             renewCustomer = customer
@@ -773,18 +831,7 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
                             }
                         },
                         onWhatsAppClick = { customer ->
-                            try {
-                                val cleanPhone = customer.phone.replace(Regex("[^0-9]"), "").let {
-                                    if (it.length == 10) "91$it" else it
-                                }
-                                val url = "https://wa.me/$cleanPhone?text=Hello%20${Uri.encode(customer.name)}"
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                context.startActivity(intent)
-                            } catch (e: ActivityNotFoundException) {
-                                Toast.makeText(context, "WhatsApp is not installed", Toast.LENGTH_SHORT).show()
-                            } catch (e: Exception) {
-                                Toast.makeText(context, "Unable to open WhatsApp", Toast.LENGTH_SHORT).show()
-                            }
+                            showWhatsAppTemplateDialog = customer
                         },
                         onEditClick = { customer ->
                             editName = customer.name
@@ -1071,18 +1118,7 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
 
                         Button(
                             onClick = {
-                                try {
-                                    val cleanPhone = customer.phone.replace(Regex("[^0-9]"), "").let {
-                                        if (it.length == 10) "91$it" else it
-                                    }
-                                    val url = "https://wa.me/$cleanPhone?text=Hello%20${Uri.encode(customer.name)}"
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                    context.startActivity(intent)
-                                } catch (e: ActivityNotFoundException) {
-                                    Toast.makeText(context, "WhatsApp is not installed", Toast.LENGTH_SHORT).show()
-                                } catch (e: Exception) {
-                                    Toast.makeText(context, "Unable to open WhatsApp", Toast.LENGTH_SHORT).show()
-                                }
+                                showWhatsAppTemplateDialog = customer
                             },
                             modifier = Modifier.weight(1f).height(42.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE8F5E9), contentColor = Color(0xFF2E7D32)),
@@ -1365,6 +1401,155 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
                     }
                 }
             }
+        }
+    }
+
+    // WhatsApp Template Selection Dialog
+    showWhatsAppTemplateDialog?.let { customer ->
+        Dialog(onDismissRequest = { showWhatsAppTemplateDialog = null }) {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = colors.card,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .wrapContentHeight()
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Text(
+                        text = viewModel.t("whatsappSelectTemplate"),
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.foreground
+                    )
+                    Text(
+                        text = "${customer.name} • ${customer.phone}",
+                        fontSize = 13.sp,
+                        color = colors.mutedForeground
+                    )
+                    HorizontalDivider(color = colors.border)
+                    
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        // New Registration Template
+                        TemplateOption(
+                            title = viewModel.t("whatsappNewRegistration"),
+                            subtitle = viewModel.t("welcomeMessageDetails"),
+                            icon = Icons.Default.PersonAdd,
+                            onClick = {
+                                sendWhatsAppMessage(
+                                    customer = customer,
+                                    message = generateNewRegistrationMessage(customer, viewModel),
+                                    context = context
+                                )
+                                showWhatsAppTemplateDialog = null
+                            }
+                        )
+                        
+                        // Remaining Days Template
+                        TemplateOption(
+                            title = viewModel.t("whatsappRemainingDays"),
+                            subtitle = viewModel.t("currentStatusDetails"),
+                            icon = Icons.Default.Schedule,
+                            onClick = {
+                                sendWhatsAppMessage(
+                                    customer = customer,
+                                    message = generateRemainingDaysMessage(customer, viewModel),
+                                    context = context
+                                )
+                                showWhatsAppTemplateDialog = null
+                            }
+                        )
+                        
+                        // Plan Expired Template
+                        TemplateOption(
+                            title = viewModel.t("whatsappPlanExpired"),
+                            subtitle = viewModel.t("urgentRenewalDetails"),
+                            icon = Icons.Default.Warning,
+                            onClick = {
+                                sendWhatsAppMessage(
+                                    customer = customer,
+                                    message = generatePlanExpiredMessage(customer, viewModel),
+                                    context = context
+                                )
+                                showWhatsAppTemplateDialog = null
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun sendWhatsAppMessage(customer: Customer, message: String, context: android.content.Context) {
+    try {
+        val cleanPhone = customer.phone.replace(Regex("[^0-9]"), "").let {
+            if (it.length == 10) "91$it" else it
+        }
+        val encodedMessage = Uri.encode(message)
+        val url = "https://wa.me/$cleanPhone?text=$encodedMessage"
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        context.startActivity(intent)
+    } catch (e: ActivityNotFoundException) {
+        Toast.makeText(context, "WhatsApp is not installed", Toast.LENGTH_SHORT).show()
+    } catch (e: Exception) {
+        Toast.makeText(context, "Unable to open WhatsApp", Toast.LENGTH_SHORT).show()
+    }
+}
+
+@Composable
+private fun TemplateOption(
+    title: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = BhojnifyTheme.colors
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.background)
+            .clickable { onClick() }
+            .padding(16.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.secondary),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, null, tint = colors.primary, modifier = Modifier.size(22.dp))
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    color = colors.foreground,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = subtitle,
+                    color = colors.mutedForeground,
+                    fontSize = 12.sp
+                )
+            }
+            Icon(
+                Icons.Default.ChevronRight,
+                null,
+                tint = colors.mutedForeground,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }

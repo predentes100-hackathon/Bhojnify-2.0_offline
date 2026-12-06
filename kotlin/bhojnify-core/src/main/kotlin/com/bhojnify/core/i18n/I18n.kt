@@ -496,7 +496,14 @@ object I18n {
         "viewAll" to "View all",
         "viewPaymentLedger" to "View payment ledger",
         "waiting" to "{count} waiting",
+        "welcomeMessageDetails" to "Welcome message with plan details",
+        "currentStatusDetails" to "Current status with days remaining",
+        "urgentRenewalDetails" to "Urgent renewal reminder for expired plans",
         "whatsappCustomer" to "WhatsApp",
+        "whatsappNewRegistration" to "New Registration",
+        "whatsappRemainingDays" to "Remaining Days Status",
+        "whatsappPlanExpired" to "Plan Expired",
+        "whatsappSelectTemplate" to "Select Message Template",
         "yourMess" to "Your mess"
     )
 
@@ -994,7 +1001,14 @@ object I18n {
         "viewAll" to "सर्व पाहा",
         "viewPaymentLedger" to "पेमेंट नोंदवही पहा",
         "waiting" to "{count} प्रतीक्षेत",
+        "welcomeMessageDetails" to "पॅलन तपशीलांसह स्वागत संदेश",
+        "currentStatusDetails" to "शिल्लक दिवसांसह सध्याची स्थिती",
+        "urgentRenewalDetails" to "थकबाकीच्या प्लॅन्ससाठी अत्यावश्यक नूतनीकरण स्मरण",
         "whatsappCustomer" to "व्हॉट्सॲप",
+        "whatsappNewRegistration" to "नवीन नोंदणी",
+        "whatsappRemainingDays" to "शिल्लक दिवस स्थिती",
+        "whatsappPlanExpired" to "पॅलन संपले",
+        "whatsappSelectTemplate" to "संदेश टेम्पलेट निवडा",
         "yourMess" to "तुमचा मेस"
     )
 
