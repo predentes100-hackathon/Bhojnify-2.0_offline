@@ -21,6 +21,11 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
+import com.bhojnify.android.utils.CustomerSummaryNotification
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -34,11 +39,28 @@ class MainActivity : ComponentActivity() {
         val splashScreen = installSplashScreen()
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        CustomerSummaryNotification.ensureChannel(this)
+        CustomerSummaryNotification.requestPermissionIfNeeded(this)
         registerReceiver(clockReceiver, IntentFilter().apply {
             addAction(Intent.ACTION_DATE_CHANGED)
             addAction(Intent.ACTION_TIMEZONE_CHANGED)
             addAction(Intent.ACTION_TIME_CHANGED)
         }, RECEIVER_NOT_EXPORTED)
+
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                launch {
+                    viewModel.state.collect { state ->
+                        CustomerSummaryNotification.update(this@MainActivity, state.customers.size, viewModel.today.value)
+                    }
+                }
+                launch {
+                    viewModel.today.collect { date ->
+                        CustomerSummaryNotification.update(this@MainActivity, viewModel.state.value.customers.size, date)
+                    }
+                }
+            }
+        }
 
         splashScreen.setKeepOnScreenCondition {
             !viewModel.isReady.value
