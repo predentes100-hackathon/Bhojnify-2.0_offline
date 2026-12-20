@@ -62,7 +62,8 @@ class MessStateManagerTest {
 
         val completedLeave = classUnderTest.state.value.leaves.first()
         assertEquals(LeaveStatus.APPROVED, completedLeave.status)
-        assertEquals("2026-09-15", completedLeave.to)
+        // The return day is a meal day, so the leave's last day is the day before.
+        assertEquals("2026-09-14", completedLeave.to)
 
         val updatedCustomer = classUnderTest.state.value.customers.first()
         // Plan should have been extended by 5 days: 2026-10-01 + 5 = 2026-10-06

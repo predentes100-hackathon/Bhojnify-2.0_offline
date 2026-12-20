@@ -12,6 +12,8 @@ import com.bhojnify.core.service.DateUtils
 import com.bhojnify.core.service.FinancialReportSummary
 import com.bhojnify.core.service.ReportCalculator
 import com.bhojnify.core.service.AttendanceCalculator
+import com.bhojnify.core.service.LeaveError
+import com.bhojnify.core.service.LeaveRules
 import com.bhojnify.core.state.MessStateManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -54,6 +56,31 @@ class MessViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     fun refreshToday() { _today.value = DateUtils.todayString() }
+    val recoveryNotice: StateFlow<String?> get() = repository.recoveryNotice
+    fun clearRecoveryNotice() = repository.clearRecoveryNotice()
+
+    fun verifyAuditPassword(password: String): Boolean {
+        val s = state.value
+        val hash = s.auditPasswordHash ?: AuditSecurity.hashPassword(AuditSecurity.defaultPassword(s.profile.messName))
+        return AuditSecurity.verifyPassword(password.trim(), hash)
+    }
+    /** True while the audit password is still the guessable default (the mess name). */
+    fun auditPasswordIsDefault(): Boolean = verifyAuditPassword(AuditSecurity.defaultPassword(state.value.profile.messName))
+
+    fun updateExpense(expense: Expense) = stateManager.updateExpense(expense)
+    fun deleteExpense(id: String) = stateManager.deleteExpense(id)
+    fun restoreExpense(expense: Expense) = stateManager.restoreExpense(expense)
+    fun updateInventory(item: InventoryItem) = stateManager.updateInventory(item)
+    fun adjustInventory(id: String, delta: Double) = stateManager.adjustInventory(id, delta)
+    fun restoreInventory(item: InventoryItem) = stateManager.restoreInventory(item)
+    fun updateStaff(member: StaffMember) = stateManager.updateStaff(member)
+    fun deleteStaff(id: String) = stateManager.deleteStaff(id)
+    fun restoreStaff(member: StaffMember) = stateManager.restoreStaff(member)
+    fun updateMenu(item: MenuItem) = stateManager.updateMenu(item)
+    fun deleteMenu(id: String) = stateManager.deleteMenu(id)
+    fun restoreMenu(item: MenuItem) = stateManager.restoreMenu(item)
+    fun restoreReminder(reminder: Reminder) = stateManager.restoreReminder(reminder)
+    fun changeAuditPassword(password: String) = stateManager.changeAuditPassword(password)
     fun retryPersist() = viewModelScope.launch { repository.retryPersist() }
 
     val reportSummary: StateFlow<FinancialReportSummary> = combine(state, _selectedReportMonth) { s, month ->
@@ -162,8 +189,25 @@ class MessViewModel(application: Application) : AndroidViewModel(application) {
     fun updateCustomer(id: String, transform: (Customer) -> Customer) = stateManager.updateCustomer(id, transform)
 
     fun markCustomerPaid(id: String, amount: Double? = null) = stateManager.markCustomerPaid(id, amount)
-    fun renewCustomerPlan(id: String, durationDays: Long = 30, amount: Double? = null, validityDays: Int? = null, maxLeaveDays: Int? = null) = stateManager.renewCustomerPlan(id, durationDays, amount, validityDays, maxLeaveDays)
+    /** Returns the id of the payment the renewal records, so the caller can offer an undo that removes it. */
+    fun renewCustomerPlan(id: String, durationDays: Long = 30, amount: Double? = null, validityDays: Int? = null, maxLeaveDays: Int? = null, startDate: String? = null): String {
+        val paymentId = stateManager.generateId()
+        stateManager.renewCustomerPlan(id, durationDays, amount, validityDays, maxLeaveDays, startDate, paymentId)
+        return paymentId
+    }
+    fun undoRenewal(previous: Customer, paymentId: String) = stateManager.undoRenewal(previous, paymentId)
     fun deleteCustomer(id: String) = stateManager.deleteCustomer(id)
+    fun deletePayment(id: String) = stateManager.deletePayment(id)
+    fun restorePayment(payment: Payment) = stateManager.restorePayment(payment)
+    fun restoreLeave(leave: LeaveRequest) = stateManager.restoreLeave(leave)
+
+    /** Same validation the state manager applies, so the screen can explain a rejection instead of silently dropping it. */
+    fun validateLeave(customerId: String, from: String, to: String?, editingId: String?, overrideLimit: Boolean): LeaveError? {
+        val s = state.value
+        val candidate = (s.leaves.find { it.id == editingId } ?: LeaveRequest(id = "__new__", from = from))
+            .copy(customerId = customerId, from = from, to = to)
+        return LeaveRules.validate(s.customers.find { it.id == customerId }, candidate, s.leaves, s.policies, today.value, overrideLimit)
+    }
 
     fun addLeave(customerId: String, from: String, to: String?, reason: String, overrideLimit: Boolean = false) =
         stateManager.addLeave(customerId, from, to, reason, overrideLimit)

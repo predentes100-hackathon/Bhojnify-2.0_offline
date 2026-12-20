@@ -19,6 +19,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -34,13 +38,19 @@ import androidx.navigation.NavController
 import com.bhojnify.android.components.*
 import com.bhojnify.android.navigation.Routes
 import com.bhojnify.android.theme.BhojnifyTheme
+import com.bhojnify.android.theme.ThemeMode
 import com.bhojnify.android.viewmodel.MessViewModel
 import com.bhojnify.core.i18n.Language
 import java.time.LocalDateTime
 import java.time.format.DateTimeFormatter
 
 @Composable
-fun ProfileScreen(navController: NavController, viewModel: MessViewModel) {
+fun ProfileScreen(
+    navController: NavController,
+    viewModel: MessViewModel,
+    themeMode: ThemeMode = ThemeMode.SYSTEM,
+    onThemeModeChange: (ThemeMode) -> Unit = {}
+) {
     val colors = BhojnifyTheme.colors
     val state by viewModel.state.collectAsStateWithLifecycle()
     val clipboardManager = LocalClipboardManager.current
@@ -53,6 +63,11 @@ fun ProfileScreen(navController: NavController, viewModel: MessViewModel) {
     var privacy by remember(policies.privacy) { mutableStateOf(policies.privacy) }
     var maxPlanValidity by remember(policies.maxPlanValidityDays) { mutableStateOf(policies.maxPlanValidityDays.toString()) }
     var maxLeaveDays by remember(policies.maxLeaveDays) { mutableStateOf(policies.maxLeaveDays.toString()) }
+    var auditPassword by remember { mutableStateOf("") }
+    var auditUnlock by remember { mutableStateOf("") }
+    var auditUnlocked by remember { mutableStateOf(false) }
+    var showAuditPasswordDialog by remember { mutableStateOf(false) }
+    var auditShown by remember { mutableIntStateOf(20) }
 
     val initials = if (profile.name.isNotEmpty()) {
         profile.name.split(" ").mapNotNull { it.firstOrNull()?.toString() }.take(2).joinToString("").uppercase()
@@ -112,41 +127,6 @@ fun ProfileScreen(navController: NavController, viewModel: MessViewModel) {
                 )
             }
             Badge(label = viewModel.t("owner"), tone = BadgeTone.GREEN)
-        }
-
-        SectionHeading(title = viewModel.t("ownerShortcuts"))
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(19.dp))
-                .border(1.dp, colors.border, RoundedCornerShape(19.dp))
-                .background(colors.card)
-                .padding(horizontal = 14.dp)
-        ) {
-            RowItem(
-                icon = Icons.Default.GridOn,
-                title = viewModel.t("operationsPanel"),
-                detail = viewModel.t("operationsDetail"),
-                onClick = { navController.navigate(Routes.ADMIN) }
-            )
-            RowItem(
-                icon = Icons.Default.Inventory,
-                title = viewModel.t("inventoryLedger"),
-                detail = viewModel.t("inventoryDetail"),
-                onClick = { navController.navigate(Routes.INVENTORY) }
-            )
-            RowItem(
-                icon = Icons.Default.CalendarToday,
-                title = viewModel.t("menuPlanner"),
-                detail = viewModel.t("menuDetail"),
-                onClick = { navController.navigate(Routes.MENU) }
-            )
-            RowItem(
-                icon = Icons.Default.BarChart,
-                title = viewModel.t("septemberReport"),
-                detail = viewModel.t("reportDetail"),
-                onClick = { navController.navigate(Routes.REPORT) }
-            )
         }
 
         SectionHeading(title = viewModel.t("localWorkspace"))
@@ -397,74 +377,79 @@ fun ProfileScreen(navController: NavController, viewModel: MessViewModel) {
             }
         }
 
-        SectionHeading(title = viewModel.t("dataManagement"))
+        SectionHeading(title = viewModel.t("theme"))
         Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .border(1.dp, colors.border, RoundedCornerShape(18.dp))
-                .background(colors.card)
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).border(1.dp, colors.border, RoundedCornerShape(18.dp)).background(colors.card).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
-            Text(text = viewModel.t("backupRestoreSubtitle"), fontSize = 12.sp, color = colors.mutedForeground)
-            
-            val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-                uri?.let {
-                    if (com.bhojnify.android.utils.BackupManager.exportData(context, it, state)) {
-                        Toast.makeText(context, viewModel.t("dataExportSuccess"), Toast.LENGTH_SHORT).show()
-                    } else {
-                        Toast.makeText(context, viewModel.t("dataExportFailed"), Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-
-            val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-                uri?.let { fileUri ->
-                    val importedState = com.bhojnify.android.utils.BackupManager.importData(context, fileUri, state)
-                    if (importedState != null) {
-                        viewModel.replaceState(importedState)
-                        Toast.makeText(context, viewModel.t("dataImportSuccess"), Toast.LENGTH_SHORT).show()
-                    } else {
-                        Toast.makeText(context, viewModel.t("dataImportFailed"), Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-            
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.secondary)
-                     .clickable { exportLauncher.launch("messmate_backup_${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmm"))}.json") }
-                        .padding(14.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Upload, null, tint = colors.primary, modifier = Modifier.size(18.dp))
-                        Text(text = viewModel.t("exportBackup"), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = colors.primary)
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.secondary)
-                        .clickable { importLauncher.launch(arrayOf("application/json", "*/*")) }
-                        .padding(14.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Download, null, tint = colors.primary, modifier = Modifier.size(18.dp))
-                        Text(text = viewModel.t("importBackup"), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = colors.primary)
-                    }
+            Text(viewModel.t("themeDetail"), color = colors.mutedForeground, fontSize = 12.sp)
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(13.dp)).background(colors.background).padding(4.dp), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                listOf(
+                    ThemeMode.SYSTEM to viewModel.t("themeSystem"),
+                    ThemeMode.LIGHT to viewModel.t("themeLight"),
+                    ThemeMode.DARK to viewModel.t("themeDark")
+                ).forEach { (mode, label) ->
+                    Box(
+                        Modifier.weight(1f).clip(RoundedCornerShape(10.dp)).background(if (themeMode == mode) colors.primary else Color.Transparent).clickable { onThemeModeChange(mode) }.padding(vertical = 12.dp),
+                        contentAlignment = Alignment.Center
+                    ) { Text(label, color = if (themeMode == mode) colors.primaryForeground else colors.foreground, fontWeight = FontWeight.Bold, fontSize = 12.sp) }
                 }
             }
         }
+
+        BackupSection(viewModel)
+        SecuritySection(viewModel, onChangeAuditPassword = { showAuditPasswordDialog = true })
+
+        SectionHeading(title = viewModel.t("auditLog"))
+        Column(
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(18.dp)).border(1.dp, colors.border, RoundedCornerShape(18.dp)).background(colors.card).padding(14.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp)
+        ) {
+            Text(viewModel.t("auditLogDetail"), color = colors.mutedForeground, fontSize = 12.sp)
+            if (!auditUnlocked) {
+                OutlinedTextField(value = auditUnlock, onValueChange = { auditUnlock = it }, label = { Text(viewModel.t("auditPassword")) }, singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                Button(onClick = {
+                    if (viewModel.verifyAuditPassword(auditUnlock)) { auditUnlocked = true; auditUnlock = "" }
+                    else Toast.makeText(context, viewModel.t("auditPasswordIncorrect"), Toast.LENGTH_SHORT).show()
+                }, colors = ButtonDefaults.buttonColors(containerColor = colors.primary)) { Text(viewModel.t("viewAuditLog")) }
+            } else {
+                Text(viewModel.t("auditIntegrity", mapOf("status" to if (com.bhojnify.core.model.AuditSecurity.verifyChain(state.auditLog)) viewModel.t("verified") else viewModel.t("tampered"))), color = colors.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                // Newest first, a page at a time: rendering all entries at once made this screen slow.
+                state.auditLog.asReversed().take(auditShown).forEach { entry ->
+                    Column(Modifier.fillMaxWidth().background(colors.background).padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(entry.timestamp, color = colors.mutedForeground, fontSize = 10.sp)
+                        Text(entry.details, color = colors.foreground, fontSize = 12.sp)
+                        Text("#${entry.hash.take(12)}", color = colors.mutedForeground, fontSize = 10.sp)
+                    }
+                }
+                if (state.auditLog.size > auditShown) {
+                    TextButton(onClick = { auditShown += 20 }) { Text(viewModel.t("showMore"), color = colors.primary) }
+                }
+                Button(onClick = { showAuditPasswordDialog = true }, colors = ButtonDefaults.buttonColors(containerColor = colors.secondary, contentColor = colors.foreground)) { Text(viewModel.t("changeAuditPassword")) }
+            }
+        }
+    }
+
+    if (showAuditPasswordDialog) {
+        AlertDialog(
+            onDismissRequest = { showAuditPasswordDialog = false },
+            title = { Text(viewModel.t("changeAuditPassword")) },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(viewModel.t("auditPasswordHint"), fontSize = 12.sp)
+                    OutlinedTextField(value = auditPassword, onValueChange = { auditPassword = it }, label = { Text(viewModel.t("newAuditPassword")) }, singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                }
+            },
+            confirmButton = { TextButton(onClick = {
+                // The state manager ignores passwords under 4 characters; say so instead of silently not saving.
+                if (auditPassword.trim().length < 4) {
+                    Toast.makeText(context, viewModel.t("auditPasswordTooShort"), Toast.LENGTH_SHORT).show()
+                } else {
+                    viewModel.changeAuditPassword(auditPassword); auditPassword = ""; showAuditPasswordDialog = false
+                    Toast.makeText(context, viewModel.t("auditPasswordSaved"), Toast.LENGTH_SHORT).show()
+                }
+            }) { Text(viewModel.t("save")) } },
+            dismissButton = { TextButton(onClick = { showAuditPasswordDialog = false }) { Text(viewModel.t("cancel")) } }
+        )
     }
 }

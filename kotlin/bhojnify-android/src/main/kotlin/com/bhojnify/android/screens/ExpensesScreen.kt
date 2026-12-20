@@ -1,5 +1,7 @@
 package com.bhojnify.android.screens
 
+import com.bhojnify.android.utils.formatRupees
+import com.bhojnify.android.utils.formatRupeesCompact
 import com.bhojnify.core.model.Expense
 
 import androidx.compose.foundation.lazy.LazyColumn
@@ -130,7 +132,7 @@ private fun ExpensePieChart(
             // Center label: total
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(
-                    text = "₹${"%,.0f".format(total)}",
+                    text = formatRupees(total),
                     fontSize = 18.sp,
                     fontWeight = FontWeight.Bold,
                     color = colors.foreground
@@ -199,7 +201,7 @@ private fun ExpensePieChart(
                         }
                         // amount
                         Text(
-                            text = "₹${"%,.0f".format(amount)}",
+                            text = formatRupees(amount),
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
                             color = colors.foreground
@@ -232,6 +234,10 @@ private fun ExpensePieChart(
 @Composable
 fun ExpensesScreen(navController: NavController, viewModel: MessViewModel) {
     val colors = BhojnifyTheme.colors
+
+    val editScope = rememberCoroutineScope()
+    val editSnackbar = LocalSnackbarHostState.current
+    var editingExpense by remember { mutableStateOf<Expense?>(null) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
@@ -320,7 +326,7 @@ fun ExpensesScreen(navController: NavController, viewModel: MessViewModel) {
                         letterSpacing = 1.3.sp
                     )
                     Text(
-                        text = "₹${"%,.0f".format(totalSpend)}",
+                        text = formatRupees(totalSpend),
                         color = colors.card,
                         fontSize = 30.sp,
                         fontWeight = FontWeight.Bold,
@@ -361,7 +367,7 @@ fun ExpensesScreen(navController: NavController, viewModel: MessViewModel) {
             items(expenses, key = { it.id }) { expense ->
                 val sliceIndex = categoryTotals.indexOfFirst { it.first == expense.category }
                 val dotColor = if (sliceIndex >= 0) colorForIndex(sliceIndex) else colors.primary
-                ExpenseRow(expense = expense, dotColor = dotColor)
+                ExpenseRow(expense = expense, dotColor = dotColor, modifier = Modifier.animateItem().tappable { editingExpense = expense })
             }
         }
 
@@ -504,7 +510,8 @@ fun ExpensesScreen(navController: NavController, viewModel: MessViewModel) {
                             onClick = { showAddCategoryDialog = false; newCategoryInput = "" },
                             modifier = Modifier.weight(1f).height(46.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = colors.secondary, contentColor = colors.foreground),
-                            shape = RoundedCornerShape(13.dp)
+                            shape = RoundedCornerShape(13.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp)
                         ) { Text(viewModel.t("cancel"), fontWeight = FontWeight.Bold) }
 
                         Button(
@@ -534,6 +541,30 @@ fun ExpensesScreen(navController: NavController, viewModel: MessViewModel) {
                         }
                     }
                 }
+            }
+        }
+    }
+    editingExpense?.let { expense ->
+        EditDialog(
+            title = viewModel.t("editExpense"),
+            fields = listOf(
+                EditFieldSpec(viewModel.t("category"), expense.category),
+                EditFieldSpec(viewModel.t("amount"), expense.amount.toBigDecimal().stripTrailingZeros().toPlainString(), KeyboardType.Number),
+                EditFieldSpec(viewModel.t("note"), expense.note)
+            ),
+            saveLabel = viewModel.t("saveChanges"), cancelLabel = viewModel.t("cancel"), deleteLabel = viewModel.t("delete"),
+            onDismiss = { editingExpense = null },
+            onDelete = {
+                editingExpense = null
+                viewModel.deleteExpense(expense.id)
+                editScope.offerUndo(editSnackbar, viewModel.t("itemRemoved"), viewModel.t("undo")) { viewModel.restoreExpense(expense) }
+            }
+        ) { (category, amountText, note) ->
+            val value = amountText.toAmountOrNull()
+            when {
+                category.isBlank() -> viewModel.t("fieldRequired")
+                value == null -> viewModel.t("invalidAmount")
+                else -> { viewModel.updateExpense(expense.copy(category = category, amount = value, note = note)); editingExpense = null; null }
             }
         }
     }
@@ -583,7 +614,7 @@ fun ExpenseRow(
             Text(text = expense.date, color = colors.mutedForeground, fontSize = 10.sp)
         }
         Text(
-            text = "₹${"%,.0f".format(expense.amount)}",
+            text = formatRupees(expense.amount),
             color = colors.foreground,
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold

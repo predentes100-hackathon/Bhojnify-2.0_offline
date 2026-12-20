@@ -4,6 +4,8 @@ import com.bhojnify.core.i18n.Language
 import com.bhojnify.core.model.*
 import com.bhojnify.core.repository.MessRepository
 import com.bhojnify.core.service.DateUtils
+import com.bhojnify.core.service.LeaveRules
+import com.bhojnify.core.service.RenewalRules
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -17,7 +19,8 @@ class MessStateManager(
 ) {
     val state: StateFlow<MessState> = repository.stateFlow
 
-    private fun generateId(): String = UUID.randomUUID().toString().take(8)
+    // Full UUID: 8 hex chars (32 bits) gives real collision odds after a few years of payments.
+    fun generateId(): String = UUID.randomUUID().toString()
 
     fun setLanguage(language: Language) {
         scope.launch {
@@ -203,8 +206,10 @@ class MessStateManager(
     fun deleteCustomer(customerId: String) {
         scope.launch {
             repository.updateState { current ->
+                // Payments stay (they are revenue history); leaves would be orphaned and are removed.
                 current.copy(
-                    customers = current.customers.filter { it.id != customerId }
+                    customers = current.customers.filter { it.id != customerId },
+                    leaves = current.leaves.filter { it.customerId != customerId }
                 )
             }
         }
@@ -222,24 +227,22 @@ class MessStateManager(
         }
     }
 
-    fun renewCustomerPlan(customerId: String, durationDays: Long = 30, amount: Double? = null, validityDays: Int? = null, maxLeaveDays: Int? = null) {
+    fun renewCustomerPlan(customerId: String, durationDays: Long = 30, amount: Double? = null, validityDays: Int? = null, maxLeaveDays: Int? = null, startDate: String? = null, paymentId: String = generateId()) {
         if (durationDays <= 0 || amount != null && (!amount.isFinite() || amount < 0.0) || validityDays != null && validityDays <= 0 || maxLeaveDays != null && maxLeaveDays < 0) return
         scope.launch {
             val today = DateUtils.todayString()
             repository.updateState { current ->
                 val customer = current.customers.find { it.id == customerId }
                     ?: return@updateState current
-                val baseDate = try {
-                    val expiry = DateUtils.parseDate(customer.expiryDate)
-                    val todayDate = DateUtils.parseDate(today)
-                    if (expiry.isAfter(todayDate)) customer.expiryDate else today
-                } catch (_: Exception) {
-                    today
-                }
-                val newExpiry = DateUtils.addDays(baseDate, durationDays)
-                val payment = amount?.let {
+                val cycleStart = startDate ?: RenewalRules.defaultStart(customer, today)
+                // A back-dated start is allowed and uses up the days already passed; reject only invalid
+                // dates, starts before joining, or renewals that would already be expired.
+                if (RenewalRules.validate(customer, cycleStart, durationDays, today) != null) return@updateState current
+                // Leave extensions are applied when a leave is approved/completed; adding them again here double-counted.
+                val newExpiry = RenewalRules.preview(cycleStart, durationDays, today).newExpiry
+                val payment = amount?.takeIf { it > 0.0 }?.let {
                     Payment(
-                        id = generateId(),
+                        id = paymentId,
                         date = today,
                         amount = it,
                         method = "Cash",
@@ -253,7 +256,7 @@ class MessStateManager(
                              it.copy(
                                  expiryDate = newExpiry,
                                  paymentStatus = CustomerPaymentStatus.PAID,
-                                 lastRenewedAt = today,
+                                 lastRenewedAt = cycleStart,
                                  validityDays = validityDays ?: it.validityDays,
                                  maxLeaveDays = maxLeaveDays ?: it.maxLeaveDays
                             )
@@ -268,11 +271,18 @@ class MessStateManager(
     fun addLeave(customerId: String, from: String, to: String?, reason: String, overrideLimit: Boolean = false) {
         scope.launch {
             repository.updateState { current ->
-                val customer = current.customers.find { it.id == customerId } ?: return@updateState current
+                val customer = current.customers.find { it.id == customerId }
                 val newLeave = LeaveRequest(generateId(), customerId, from, to, reason, LeaveStatus.PENDING)
-                if (!overrideLimit && !withinLeaveLimit(customer, current.policies, current.leaves, newLeave)) return@updateState current
+                if (LeaveRules.validate(customer, newLeave, current.leaves, current.policies, DateUtils.todayString(), overrideLimit) != null) return@updateState current
                 current.copy(leaves = listOf(newLeave) + current.leaves)
             }
+        }
+    }
+
+    fun changeAuditPassword(password: String) {
+        if (password.trim().length < 4) return
+        scope.launch {
+            repository.updateState { it.copy(auditPasswordHash = AuditSecurity.hashPassword(password.trim())) }
         }
     }
 
@@ -280,46 +290,7 @@ class MessStateManager(
         scope.launch {
             repository.updateState { current ->
                 val leave = current.leaves.find { it.id == requestId } ?: return@updateState current
-                val shouldExtend = status == LeaveStatus.APPROVED && leave.status != LeaveStatus.APPROVED
-                val customerId = leave.customerId
-
-                val updatedLeaves = current.leaves.map {
-                    if (it.id == requestId) it.copy(status = status) else it
-                }
-
-                val updatedCustomers = if (shouldExtend && customerId != null) {
-                    val endDate = leave.to?.takeIf { it.isNotBlank() } ?: leave.from
-                    val durationDays = try {
-                        val days = DateUtils.daysBetween(leave.from, endDate) + 1
-                        maxOf(0L, days)
-                    } catch (_: Exception) {
-                        0L
-                    }
-
-                    if (durationDays > 0) {
-                        current.customers.map { customer ->
-                            if (customer.id == customerId) {
-                                val newExpiry = try {
-                                    DateUtils.addDays(customer.expiryDate, durationDays)
-                                } catch (_: Exception) {
-                                    customer.expiryDate
-                                }
-                                customer.copy(expiryDate = newExpiry)
-                            } else {
-                                customer
-                            }
-                        }
-                    } else {
-                        current.customers
-                    }
-                } else {
-                    current.customers
-                }
-
-                current.copy(
-                    leaves = updatedLeaves,
-                    customers = updatedCustomers
-                )
+                reconcileLeave(current, leave, leave.copy(status = status))
             }
         }
     }
@@ -329,61 +300,96 @@ class MessStateManager(
             repository.updateState { current ->
                 val existing = current.leaves.find { it.id == requestId } ?: return@updateState current
                 val targetCustomerId = customerId ?: existing.customerId
-                val customer = current.customers.find { it.id == targetCustomerId } ?: return@updateState current
+                val customer = current.customers.find { it.id == targetCustomerId }
                 val replacement = existing.copy(from = from, to = to, reason = reason, customerId = targetCustomerId)
-                val retained = current.leaves.filterNot { it.id == requestId }
-                if (!overrideLimit && !withinLeaveLimit(customer, current.policies, retained, replacement)) return@updateState current
-                current.copy(
-                    leaves = listOf(replacement) + retained
-                )
+                if (LeaveRules.validate(customer, replacement, current.leaves, current.policies, DateUtils.todayString(), overrideLimit) != null) return@updateState current
+                reconcileLeave(current, existing, replacement)
             }
         }
     }
 
-    private fun withinLeaveLimit(customer: Customer, policies: OwnerPolicies, existing: List<LeaveRequest>, candidate: LeaveRequest): Boolean {
-        val cycleStart = customer.lastRenewedAt ?: customer.joiningDate
-        val today = DateUtils.todayString()
-        fun days(leave: LeaveRequest): Long {
-            if (leave.status == LeaveStatus.DECLINED || leave.customerId != customer.id) return 0
-            val start = maxOf(leave.from, cycleStart)
-            val end = minOf(leave.to ?: today, today)
-            return if (end < start) 0 else DateUtils.daysBetween(start, end) + 1
+    /**
+     * Replaces [old] with [updated] (null = delete) and moves the customer's expiry by the difference between
+     * the extension the leave should give now and the extension it already gave. This is what keeps
+     * approve → complete, decline-after-approve, edit and delete from double-counting or leaking days.
+     */
+    private fun reconcileLeave(state: MessState, old: LeaveRequest, updated: LeaveRequest?): MessState {
+        val target = updated?.let { LeaveRules.extensionDays(it) } ?: 0
+        var customers = state.customers
+        fun shift(customerId: String?, days: Int) {
+            if (customerId == null || days == 0) return
+            customers = customers.map {
+                if (it.id == customerId) it.copy(expiryDate = DateUtils.addDays(it.expiryDate, days.toLong())) else it
+            }
         }
-        return (existing.sumOf(::days) + days(candidate)) <= (customer.maxLeaveDays ?: policies.maxLeaveDays)
+        if (updated == null || old.customerId == updated.customerId) {
+            shift(old.customerId, target - old.appliedExtensionDays)
+        } else {
+            shift(old.customerId, -old.appliedExtensionDays)
+            shift(updated.customerId, target)
+        }
+        val leaves = if (updated == null) state.leaves.filter { it.id != old.id }
+        else state.leaves.map { if (it.id == old.id) updated.copy(appliedExtensionDays = target) else it }
+        return state.copy(customers = customers, leaves = leaves)
     }
 
     fun deleteLeave(requestId: String) {
         scope.launch {
             repository.updateState { current ->
-                current.copy(leaves = current.leaves.filter { it.id != requestId })
+                val leave = current.leaves.find { it.id == requestId } ?: return@updateState current
+                reconcileLeave(current, leave, null)
             }
         }
     }
 
+    /** Restores a leave removed by [deleteLeave] (undo), re-applying its extension. */
+    fun restoreLeave(leave: LeaveRequest) {
+        scope.launch {
+            repository.updateState { current ->
+                if (current.leaves.any { it.id == leave.id } || current.customers.none { it.id == leave.customerId }) return@updateState current
+                val placeholder = leave.copy(status = LeaveStatus.PENDING, appliedExtensionDays = 0)
+                reconcileLeave(current.copy(leaves = listOf(placeholder) + current.leaves), placeholder, leave)
+            }
+        }
+    }
+
+    /**
+     * Closes a leave. [returnDate] is the first day the customer eats again, so the leave's last day is
+     * returnDate - 1. Rejected when the return date is not after the start.
+     */
     fun completeLeave(requestId: String, returnDate: String) {
+        if (!LeaveRules.isIsoDate(returnDate)) return
         scope.launch {
             repository.updateState { current ->
                 val leave = current.leaves.find { it.id == requestId } ?: return@updateState current
-                val customerId = leave.customerId ?: return@updateState current
+                if (returnDate <= leave.from) return@updateState current
+                reconcileLeave(current, leave, leave.copy(to = DateUtils.addDays(returnDate, -1), status = LeaveStatus.APPROVED))
+            }
+        }
+    }
 
-                val daysMissed = maxOf(0L, DateUtils.daysBetween(leave.from, returnDate))
+    fun deletePayment(paymentId: String) {
+        scope.launch {
+            repository.updateState { current -> current.copy(payments = current.payments.filter { it.id != paymentId }) }
+        }
+    }
 
-                val updatedLeaves = current.leaves.map {
-                    if (it.id == requestId) it.copy(to = returnDate, status = LeaveStatus.APPROVED) else it
-                }
+    fun restorePayment(payment: Payment) {
+        scope.launch {
+            repository.updateState { current ->
+                if (current.payments.any { it.id == payment.id }) current
+                else current.copy(payments = (listOf(payment) + current.payments).sortedByDescending { it.date })
+            }
+        }
+    }
 
-                val updatedCustomers = current.customers.map { customer ->
-                    if (customer.id == customerId && daysMissed > 0) {
-                        val newExpiry = DateUtils.addDays(customer.expiryDate, daysMissed)
-                        customer.copy(expiryDate = newExpiry)
-                    } else {
-                        customer
-                    }
-                }
-
+    /** Undo for a renewal: put the customer back exactly as before and drop the payment the renewal recorded. */
+    fun undoRenewal(previous: Customer, paymentId: String) {
+        scope.launch {
+            repository.updateState { current ->
                 current.copy(
-                    leaves = updatedLeaves,
-                    customers = updatedCustomers
+                    customers = current.customers.map { if (it.id == previous.id) previous else it },
+                    payments = current.payments.filter { it.id != paymentId }
                 )
             }
         }
@@ -522,6 +528,51 @@ class MessStateManager(
             }
         }
     }
+    // ---- Edit / delete / undo for the simple lists. Restore re-inserts the exact item removed, at the top. ----
+
+    private fun <T> List<T>.replaceById(item: T, id: (T) -> String): List<T> = map { if (id(it) == id(item)) item else it }
+    private fun <T> List<T>.restore(item: T, id: (T) -> String): List<T> = if (any { id(it) == id(item) }) this else listOf(item) + this
+
+    private fun mutate(transform: (MessState) -> MessState) {
+        scope.launch { repository.updateState(transform) }
+    }
+
+    fun updateExpense(expense: Expense) {
+        if (!expense.amount.isFinite() || expense.amount <= 0.0) return
+        mutate { s ->
+            s.copy(
+                expenses = s.expenses.replaceById(expense) { it.id },
+                expenseCategories = if (expense.category.isBlank() || expense.category in s.expenseCategories) s.expenseCategories else s.expenseCategories + expense.category
+            )
+        }
+    }
+    fun deleteExpense(id: String) = mutate { s -> s.copy(expenses = s.expenses.filter { it.id != id }) }
+    fun restoreExpense(expense: Expense) = mutate { s -> s.copy(expenses = s.expenses.restore(expense) { it.id }.sortedByDescending { it.date }) }
+
+    fun updateInventory(item: InventoryItem) {
+        if (!item.quantity.isFinite() || item.quantity < 0.0 || !item.minimum.isFinite() || item.minimum < 0.0) return
+        mutate { s -> s.copy(inventory = s.inventory.replaceById(item) { it.id }) }
+    }
+    /** Quick +/- stock adjustment; never goes below zero. */
+    fun adjustInventory(id: String, delta: Double) {
+        if (!delta.isFinite()) return
+        mutate { s -> s.copy(inventory = s.inventory.map { if (it.id == id) it.copy(quantity = maxOf(0.0, it.quantity + delta)) else it }) }
+    }
+    fun restoreInventory(item: InventoryItem) = mutate { s -> s.copy(inventory = s.inventory.restore(item) { it.id }) }
+
+    fun updateStaff(member: StaffMember) {
+        if (!member.salary.isFinite() || member.salary < 0.0) return
+        mutate { s -> s.copy(staff = s.staff.replaceById(member) { it.id }) }
+    }
+    fun deleteStaff(id: String) = mutate { s -> s.copy(staff = s.staff.filter { it.id != id }) }
+    fun restoreStaff(member: StaffMember) = mutate { s -> s.copy(staff = s.staff.restore(member) { it.id }) }
+
+    fun updateMenu(item: MenuItem) = mutate { s -> s.copy(menus = s.menus.replaceById(item) { it.id }) }
+    fun deleteMenu(id: String) = mutate { s -> s.copy(menus = s.menus.filter { it.id != id }) }
+    fun restoreMenu(item: MenuItem) = mutate { s -> s.copy(menus = s.menus.restore(item) { it.id }) }
+
+    fun restoreReminder(reminder: Reminder) = mutate { s -> s.copy(reminders = s.reminders.restore(reminder) { it.id }) }
+
     fun replaceState(newState: MessState) {
         scope.launch {
             repository.updateState { com.bhojnify.core.model.StateMigrations.migrate(newState) }

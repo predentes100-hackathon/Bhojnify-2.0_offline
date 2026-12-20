@@ -34,6 +34,10 @@ import java.time.LocalDate
 @Composable
 fun MenuScreen(navController: NavController, viewModel: MessViewModel) {
     val colors = BhojnifyTheme.colors
+
+    val editScope = rememberCoroutineScope()
+    val editSnackbar = LocalSnackbarHostState.current
+    var editingMenu by remember { mutableStateOf<MenuItem?>(null) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
@@ -173,7 +177,8 @@ fun MenuScreen(navController: NavController, viewModel: MessViewModel) {
                     MenuItemRow(
                         item = item,
                         localizedMeal = viewModel.localized(item.meal.displayName),
-                        publishedLabel = viewModel.t("published")
+                        publishedLabel = viewModel.t("published"),
+                        modifier = Modifier.animateItem().tappable { editingMenu = item }
                     )
                 }
             }
@@ -218,7 +223,7 @@ fun MenuScreen(navController: NavController, viewModel: MessViewModel) {
                         Text(text = viewModel.t("tomorrow"), color = if (selectedDate == tomorrowStr) colors.primary else colors.foreground, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                     }
                 }
-                FormField(label = "", value = selectedDate, onValueChange = { selectedDate = it }, placeholder = "YYYY-MM-DD")
+                DateField(label = "", value = selectedDate, onValueChange = { selectedDate = it }, confirmLabel = viewModel.t("confirm"), cancelLabel = viewModel.t("cancel"))
 
                 Text(text = viewModel.t("mealSlot"), color = colors.foreground, fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -248,6 +253,25 @@ fun MenuScreen(navController: NavController, viewModel: MessViewModel) {
 
                 PrimaryButton(label = viewModel.t("publishMenuItem"), icon = Icons.Default.Check, onClick = add)
             }
+        }
+    }
+    editingMenu?.let { item ->
+        EditDialog(
+            title = viewModel.t("editMenuItem"),
+            fields = listOf(
+                EditFieldSpec(viewModel.t("dish"), item.dish),
+                EditFieldSpec(viewModel.t("note"), item.note)
+            ),
+            saveLabel = viewModel.t("saveChanges"), cancelLabel = viewModel.t("cancel"), deleteLabel = viewModel.t("delete"),
+            onDismiss = { editingMenu = null },
+            onDelete = {
+                editingMenu = null
+                viewModel.deleteMenu(item.id)
+                editScope.offerUndo(editSnackbar, viewModel.t("itemRemoved"), viewModel.t("undo")) { viewModel.restoreMenu(item) }
+            }
+        ) { (dish, note) ->
+            if (dish.isBlank()) viewModel.t("fieldRequired")
+            else { viewModel.updateMenu(item.copy(dish = dish, note = note)); editingMenu = null; null }
         }
     }
 }

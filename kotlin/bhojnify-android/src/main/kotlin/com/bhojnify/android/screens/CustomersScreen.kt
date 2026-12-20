@@ -62,11 +62,14 @@ import com.bhojnify.core.model.Customer
 import com.bhojnify.core.model.CustomerPaymentStatus
 import com.bhojnify.core.model.MessPlans
 import com.bhojnify.core.service.DateUtils
+import com.bhojnify.core.service.RenewalRules
+import androidx.compose.animation.animateContentSize
 import com.bhojnify.android.utils.PhotoStorage
 
 enum class CustomerFilter { ALL, ACTIVE, EXPIRING, EXPIRED, UNPAID }
 enum class CustomerSortBy { NAME, JOINING_DATE_NEWEST, JOINING_DATE_OLDEST, EXPIRY_DATE_EARLIEST, EXPIRY_DATE_LATEST }
 enum class CustomerViewMode { LIST, REGISTER }
+enum class WhatsAppTemplate { NEW_REGISTRATION, REMAINING_DAYS, PLAN_EXPIRED }
 
 private fun isValidDate(dateStr: String): Boolean {
     val trimmed = dateStr.trim()
@@ -126,6 +129,10 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
     var renewalValidity by remember { mutableStateOf("") }
     var renewalMaxLeave by remember { mutableStateOf("") }
     var renewalAmount by remember { mutableStateOf("") }
+    var renewalStartDate by remember { mutableStateOf(todayStr) }
+
+    // WhatsApp Template Dialog State
+    var showWhatsAppTemplateDialog by remember { mutableStateOf<Customer?>(null) }
 
     // Image Picker Launcher
     val galleryLauncher = rememberLauncherForActivityResult(
@@ -165,6 +172,8 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
             Toast.makeText(context, viewModel.t("invalidDate"), Toast.LENGTH_SHORT).show()
         } else if (validity == null || validity <= 0 || maxLeave == null || maxLeave < 0) {
             Toast.makeText(context, viewModel.t("invalidNumber"), Toast.LENGTH_SHORT).show()
+        } else if (initialAmount.isNotBlank() && (initialAmount.trim().toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } == null)) {
+            Toast.makeText(context, viewModel.t("invalidAmount"), Toast.LENGTH_SHORT).show()
         } else if (DateUtils.parseDate(cleanExpiry).isBefore(DateUtils.parseDate(cleanJoining))) {
             Toast.makeText(context, viewModel.t("expiryBeforeJoining"), Toast.LENGTH_SHORT).show()
         } else if (DateUtils.parseDate(cleanExpiry).isAfter(DateUtils.parseDate(DateUtils.addDays(cleanJoining, validity.toLong())))) {
@@ -196,6 +205,71 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
             showAddDialog = false
             formSubmitted = false
             Toast.makeText(context, viewModel.t("customerRegisteredSuccess"), Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    // WhatsApp Message Template Generators
+    fun generateNewRegistrationMessage(customer: Customer, viewModel: MessViewModel): String {
+        val messName = state.profile.messName.ifEmpty { viewModel.t("yourMess") }
+        val plan = customer.plan
+        val joiningDate = customer.joiningDate
+        val expiryDate = customer.expiryDate
+        val validityDays = customer.validityDays ?: state.policies.maxPlanValidityDays
+        return buildString {
+            append("Hello ${customer.name}!\n\n")
+            append("Welcome to ${messName}! 🍛\n\n")
+            append("Your meal plan has been registered:\n")
+            append("📋 Plan: $plan\n")
+            append("📅 Joining Date: $joiningDate\n")
+            append("📅 Expiry Date: $expiryDate\n")
+            append("⏱ Validity: $validityDays days\n\n")
+            append("Your payment status: ${viewModel.localized(customer.paymentStatus.displayName)}\n\n")
+            append("Thank you for choosing us! For any queries, feel free to contact us.\n")
+            append("Team $messName")
+        }
+    }
+
+    fun generateRemainingDaysMessage(customer: Customer, viewModel: MessViewModel): String {
+        val today = todayStr
+        val info = DateUtils.getExpiryInfo(customer.expiryDate, today)
+        val daysRemaining = info.daysRemaining
+        val messName = state.profile.messName.ifEmpty { viewModel.t("yourMess") }
+        val plan = customer.plan
+        val expiryDate = customer.expiryDate
+        val statusText = when {
+            info.isExpired -> viewModel.t("expired")
+            daysRemaining == 0L -> viewModel.t("expiresToday")
+            info.isExpiringSoon -> viewModel.t("expiresInDays", mapOf("days" to daysRemaining))
+            else -> viewModel.t("daysLeft", mapOf("days" to daysRemaining))
+        }
+        return buildString {
+            append("Hello ${customer.name}!\n\n")
+            append("📋 Plan: $plan\n")
+            append("📅 Expiry Date: $expiryDate\n")
+            append("📊 Status: $statusText\n\n")
+            append("This is a reminder from $messName about your meal plan subscription.\n")
+            append("Please renew your plan before expiry to continue uninterrupted meals.\n\n")
+            append("For renewal or queries, contact us.\n")
+            append("Team $messName")
+        }
+    }
+
+    fun generatePlanExpiredMessage(customer: Customer, viewModel: MessViewModel): String {
+        val messName = state.profile.messName.ifEmpty { viewModel.t("yourMess") }
+        val plan = customer.plan
+        val expiryDate = customer.expiryDate
+        val today = todayStr
+        val info = DateUtils.getExpiryInfo(customer.expiryDate, today)
+        val daysOverdue = (-info.daysRemaining).coerceAtLeast(0)
+        return buildString {
+            append("Hello ${customer.name}!\n\n")
+            append("⚠️ URGENT: Your meal plan has expired!\n\n")
+            append("📋 Plan: $plan\n")
+            append("📅 Expired on: $expiryDate\n")
+            append("📆 Days overdue: $daysOverdue\n\n")
+            append("Your meal services have been paused. To resume, please renew your plan immediately.\n\n")
+            append("Contact $messName for renewal options and payment.\n\n")
+            append("Team $messName")
         }
     }
 
@@ -307,8 +381,13 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
             item(key = "add_btn") {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.End
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
+                    Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                        Text(viewModel.t("customerOperations"), color = colors.foreground, fontWeight = FontWeight.Bold, fontSize = 15.sp)
+                        Text(viewModel.t("customerOperationsDetail"), color = colors.mutedForeground, fontSize = 12.sp)
+                    }
                     Button(
                         onClick = {
                             name = ""
@@ -726,18 +805,7 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
                             }
                         },
                         onWhatsAppClick = {
-                            try {
-                                val cleanPhone = customer.phone.replace(Regex("[^0-9]"), "").let {
-                                    if (it.length == 10) "91$it" else it
-                                }
-                                val url = "https://wa.me/$cleanPhone?text=Hello%20${Uri.encode(customer.name)}"
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                context.startActivity(intent)
-                            } catch (e: ActivityNotFoundException) {
-                                Toast.makeText(context, "WhatsApp is not installed", Toast.LENGTH_SHORT).show()
-                            } catch (e: Exception) {
-                                Toast.makeText(context, "Unable to open WhatsApp", Toast.LENGTH_SHORT).show()
-                            }
+                            showWhatsAppTemplateDialog = customer
                         },
                         onRenewClick = {
                             renewCustomer = customer
@@ -745,6 +813,7 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
                             renewalMaxLeave = (customer.maxLeaveDays ?: state.policies.maxLeaveDays).toString()
                             renewalDuration = minOf(30, renewalValidity.toIntOrNull() ?: 30).toString()
                             renewalAmount = ""
+                            renewalStartDate = RenewalRules.defaultStart(customer, todayStr)
                         }
                     )
                 }
@@ -766,18 +835,7 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
                             }
                         },
                         onWhatsAppClick = { customer ->
-                            try {
-                                val cleanPhone = customer.phone.replace(Regex("[^0-9]"), "").let {
-                                    if (it.length == 10) "91$it" else it
-                                }
-                                val url = "https://wa.me/$cleanPhone?text=Hello%20${Uri.encode(customer.name)}"
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                context.startActivity(intent)
-                            } catch (e: ActivityNotFoundException) {
-                                Toast.makeText(context, "WhatsApp is not installed", Toast.LENGTH_SHORT).show()
-                            } catch (e: Exception) {
-                                Toast.makeText(context, "Unable to open WhatsApp", Toast.LENGTH_SHORT).show()
-                            }
+                            showWhatsAppTemplateDialog = customer
                         },
                         onEditClick = { customer ->
                             editName = customer.name
@@ -919,8 +977,8 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
                         )
                     }
 
-                    FormField(label = viewModel.t("joiningDate"), value = joiningDate, onValueChange = { joiningDate = it }, placeholder = "YYYY-MM-DD")
-                    FormField(label = viewModel.t("expiryDate"), value = expiryDate, onValueChange = { expiryDate = it }, placeholder = "YYYY-MM-DD")
+                    DateField(label = viewModel.t("joiningDate"), value = joiningDate, onValueChange = { joiningDate = it; onPlanSelect(selectedPlan) }, confirmLabel = viewModel.t("confirm"), cancelLabel = viewModel.t("cancel"))
+                    DateField(label = viewModel.t("expiryDate"), value = expiryDate, onValueChange = { expiryDate = it }, confirmLabel = viewModel.t("confirm"), cancelLabel = viewModel.t("cancel"))
                     FormField(label = viewModel.t("maxPlanValidity"), value = validityDays, onValueChange = { validityDays = it }, placeholder = "40", keyboardType = KeyboardType.Number)
                     FormField(label = viewModel.t("maxLeave"), value = maxLeaveDays, onValueChange = { maxLeaveDays = it }, placeholder = "10", keyboardType = KeyboardType.Number)
                     FormField(
@@ -960,9 +1018,10 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
                             onClick = { showAddDialog = false },
                             modifier = Modifier.weight(1f).height(46.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = colors.secondary, contentColor = colors.foreground),
-                            shape = RoundedCornerShape(13.dp)
+                            shape = RoundedCornerShape(13.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp)
                         ) {
-                            Text(text = viewModel.t("cancel"), fontWeight = FontWeight.Bold)
+                            Text(text = viewModel.t("cancel"), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         }
                         Button(
                             onClick = handleCreateCustomer,
@@ -1064,18 +1123,7 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
 
                         Button(
                             onClick = {
-                                try {
-                                    val cleanPhone = customer.phone.replace(Regex("[^0-9]"), "").let {
-                                        if (it.length == 10) "91$it" else it
-                                    }
-                                    val url = "https://wa.me/$cleanPhone?text=Hello%20${Uri.encode(customer.name)}"
-                                    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
-                                    context.startActivity(intent)
-                                } catch (e: ActivityNotFoundException) {
-                                    Toast.makeText(context, "WhatsApp is not installed", Toast.LENGTH_SHORT).show()
-                                } catch (e: Exception) {
-                                    Toast.makeText(context, "Unable to open WhatsApp", Toast.LENGTH_SHORT).show()
-                                }
+                                showWhatsAppTemplateDialog = customer
                             },
                             modifier = Modifier.weight(1f).height(42.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = Color(0xFFE8F5E9), contentColor = Color(0xFF2E7D32)),
@@ -1166,6 +1214,7 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
                                 renewalMaxLeave = (customer.maxLeaveDays ?: state.policies.maxLeaveDays).toString()
                                 renewalDuration = minOf(30, renewalValidity.toIntOrNull() ?: 30).toString()
                                 renewalAmount = ""
+                                renewalStartDate = RenewalRules.defaultStart(customer, todayStr)
                                 selectedCustomerForDetails = null
                             },
                             modifier = Modifier.fillMaxWidth().height(44.dp),
@@ -1208,8 +1257,8 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
                     FormField(label = viewModel.t("customerName"), value = editName, onValueChange = { editName = it }, placeholder = viewModel.t("customerName"))
                     FormField(label = viewModel.t("customerPhone"), value = editPhone, onValueChange = { editPhone = it }, placeholder = viewModel.t("enterCustomerPhone"), keyboardType = KeyboardType.Phone)
                     FormField(label = viewModel.t("planName"), value = editPlan, onValueChange = { editPlan = it }, placeholder = viewModel.t("planName"))
-                    FormField(label = viewModel.t("joiningDate"), value = editJoiningDate, onValueChange = { editJoiningDate = it }, placeholder = "YYYY-MM-DD")
-                    FormField(label = viewModel.t("expiryDate"), value = editExpiryDate, onValueChange = { editExpiryDate = it }, placeholder = "YYYY-MM-DD")
+                    DateField(label = viewModel.t("joiningDate"), value = editJoiningDate, onValueChange = { editJoiningDate = it }, confirmLabel = viewModel.t("confirm"), cancelLabel = viewModel.t("cancel"))
+                    DateField(label = viewModel.t("expiryDate"), value = editExpiryDate, onValueChange = { editExpiryDate = it }, confirmLabel = viewModel.t("confirm"), cancelLabel = viewModel.t("cancel"))
                     Text(viewModel.t("paymentStatus"), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.foreground)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CustomerPaymentStatus.values().forEach { status ->
@@ -1220,7 +1269,7 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
                         }
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(onClick = { customerToEdit = null }, modifier = Modifier.weight(1f).height(46.dp), colors = ButtonDefaults.buttonColors(containerColor = colors.secondary, contentColor = colors.foreground), shape = RoundedCornerShape(13.dp)) { Text(viewModel.t("cancel"), fontWeight = FontWeight.Bold) }
+                        Button(onClick = { customerToEdit = null }, modifier = Modifier.weight(1f).height(46.dp), colors = ButtonDefaults.buttonColors(containerColor = colors.secondary, contentColor = colors.foreground), shape = RoundedCornerShape(13.dp), contentPadding = PaddingValues(horizontal = 6.dp)) { Text(viewModel.t("cancel"), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
                         Button(
                             onClick = {
                                 val cleanName = editName.trim()
@@ -1303,12 +1352,21 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
                     FormField(label = viewModel.t("amountReceived"), value = markPaidAmount, onValueChange = { markPaidAmount = it }, placeholder = viewModel.t("enterAmount"), keyboardType = KeyboardType.Number)
                     Text(viewModel.t("leaveBlankMarkPaid"), color = colors.mutedForeground, fontSize = 12.sp)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(onClick = { showMarkPaidDialog = null }, modifier = Modifier.weight(1f).height(46.dp), colors = ButtonDefaults.buttonColors(containerColor = colors.secondary, contentColor = colors.foreground), shape = RoundedCornerShape(13.dp)) { Text(viewModel.t("cancel"), fontWeight = FontWeight.Bold) }
+                        Button(onClick = { showMarkPaidDialog = null }, modifier = Modifier.weight(1f).height(46.dp), colors = ButtonDefaults.buttonColors(containerColor = colors.secondary, contentColor = colors.foreground), shape = RoundedCornerShape(13.dp), contentPadding = PaddingValues(horizontal = 6.dp)) { Text(viewModel.t("cancel"), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
                         Button(
                             onClick = {
-                                viewModel.markCustomerPaid(customer.id, markPaidAmount.toDoubleOrNull())
-                                Toast.makeText(context, viewModel.t("markedPaid"), Toast.LENGTH_SHORT).show()
-                                showMarkPaidDialog = null
+                                val text = markPaidAmount.trim()
+                                val value = text.toDoubleOrNull()
+                                // Blank = mark paid without a payment entry. Anything else must be a real amount, not silently dropped.
+                                if (text.isNotEmpty() && (value == null || !value.isFinite() || value <= 0.0)) {
+                                    Toast.makeText(context, viewModel.t("invalidAmount"), Toast.LENGTH_SHORT).show()
+                                } else {
+                                    viewModel.markCustomerPaid(customer.id, value)
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    Toast.makeText(context, viewModel.t("markedPaid"), Toast.LENGTH_SHORT).show()
+                                    markPaidAmount = ""
+                                    showMarkPaidDialog = null
+                                }
                             },
                             modifier = Modifier.weight(2f).height(46.dp), colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = colors.primaryForeground), shape = RoundedCornerShape(13.dp)
                         ) {
@@ -1329,25 +1387,56 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
                     Text(viewModel.t("renewPlan"), color = colors.foreground, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Text(viewModel.t("renewCustomerPrompt", mapOf("name" to customer.name)), color = colors.mutedForeground, fontSize = 12.sp)
                     FormField(viewModel.t("renewalDuration"), renewalDuration, { renewalDuration = it }, "30", KeyboardType.Number)
+                    DateField(label = viewModel.t("renewalStartDate"), value = renewalStartDate, onValueChange = { renewalStartDate = it }, confirmLabel = viewModel.t("confirm"), cancelLabel = viewModel.t("cancel"))
+                    // Live result so the owner sees exactly what a back-dated or early renewal does.
+                    val previewDuration = renewalDuration.toLongOrNull()?.takeIf { it > 0 }
+                    if (previewDuration != null && isValidDate(renewalStartDate)) {
+                        val preview = RenewalRules.preview(renewalStartDate.trim(), previewDuration, todayStr)
+                        val problem = RenewalRules.validate(customer, renewalStartDate.trim(), previewDuration, todayStr)
+                        val usedDays = DateUtils.daysBetween(renewalStartDate.trim(), todayStr)
+                        Column(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                .background(if (problem != null) colors.destructive.copy(alpha = 0.12f) else colors.secondary)
+                                .animateContentSize().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                if (problem != null) viewModel.t(problem.messageKey)
+                                else viewModel.t("renewalPreview", mapOf("date" to DateUtils.formatDate(preview.newExpiry, state.language), "days" to preview.daysLeft)),
+                                color = if (problem != null) colors.destructive else colors.primary, fontSize = 13.sp, fontWeight = FontWeight.Bold
+                            )
+                            if (problem == null && usedDays > 0) {
+                                Text(viewModel.t("renewalPastStart", mapOf("days" to usedDays)), color = colors.mutedForeground, fontSize = 12.sp)
+                            }
+                        }
+                    }
                     FormField(viewModel.t("maxPlanValidity"), renewalValidity, { renewalValidity = it }, "40", KeyboardType.Number)
                     FormField(viewModel.t("maxLeave"), renewalMaxLeave, { renewalMaxLeave = it }, "10", KeyboardType.Number)
                     FormField(viewModel.t("optionalAmount"), renewalAmount, { renewalAmount = it }, viewModel.t("optionalAmount"), KeyboardType.Number)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(onClick = { renewCustomer = null }, Modifier.weight(1f).height(46.dp), colors = ButtonDefaults.buttonColors(containerColor = colors.secondary, contentColor = colors.foreground), shape = RoundedCornerShape(13.dp)) { Text(viewModel.t("cancel")) }
+                        Button(onClick = { renewCustomer = null }, Modifier.weight(1f).height(46.dp), colors = ButtonDefaults.buttonColors(containerColor = colors.secondary, contentColor = colors.foreground), shape = RoundedCornerShape(13.dp), contentPadding = PaddingValues(horizontal = 6.dp)) { Text(viewModel.t("cancel"), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
                         Button(onClick = {
                             val duration = renewalDuration.toLongOrNull()
                             val validity = renewalValidity.toIntOrNull()
                             val leaveDays = renewalMaxLeave.toIntOrNull()
-                            if (duration == null || validity == null || leaveDays == null || duration <= 0 || duration > validity) {
+                            val amountText = renewalAmount.trim()
+                            val amountValue = amountText.toDoubleOrNull()
+                            if (duration == null || validity == null || leaveDays == null || duration <= 0 || duration > validity || leaveDays < 0 || !isValidDate(renewalStartDate)) {
                                 Toast.makeText(context, viewModel.t("renewalInvalid"), Toast.LENGTH_SHORT).show()
+                            } else if (amountText.isNotEmpty() && (amountValue == null || !amountValue.isFinite() || amountValue < 0.0)) {
+                                Toast.makeText(context, viewModel.t("invalidAmount"), Toast.LENGTH_SHORT).show()
+                            } else if (RenewalRules.validate(customer, renewalStartDate.trim(), duration, todayStr) != null) {
+                                Toast.makeText(context, viewModel.t(RenewalRules.validate(customer, renewalStartDate.trim(), duration, todayStr)!!.messageKey), Toast.LENGTH_LONG).show()
                             } else {
                                 val previous = customer
-                                viewModel.renewCustomerPlan(customer.id, duration, renewalAmount.toDoubleOrNull(), validity, leaveDays)
+                                val paymentId = viewModel.renewCustomerPlan(customer.id, duration, renewalAmount.toDoubleOrNull(), validity, leaveDays, renewalStartDate.trim())
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 renewCustomer = null
                                 scope.launch {
                                     val result = snackbarHostState.showSnackbar(message = viewModel.t("planRenewedFor", mapOf("name" to customer.name)), actionLabel = viewModel.t("undo"), duration = SnackbarDuration.Short)
                                     if (result == SnackbarResult.ActionPerformed) {
-                                        viewModel.updateCustomer(previous.id, previous)
+                                        // Undo must also drop the renewal payment, or revenue stays inflated.
+                                        viewModel.undoRenewal(previous, paymentId)
                                         snackbarHostState.showSnackbar(viewModel.t("planRenewalUndone"))
                                     }
                                 }
@@ -1356,6 +1445,155 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
                     }
                 }
             }
+        }
+    }
+
+    // WhatsApp Template Selection Dialog
+    showWhatsAppTemplateDialog?.let { customer ->
+        Dialog(onDismissRequest = { showWhatsAppTemplateDialog = null }) {
+            Surface(
+                shape = RoundedCornerShape(22.dp),
+                color = colors.card,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .wrapContentHeight()
+            ) {
+                Column(
+                    modifier = Modifier.padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                ) {
+                    Text(
+                        text = viewModel.t("whatsappSelectTemplate"),
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = colors.foreground
+                    )
+                    Text(
+                        text = "${customer.name} • ${customer.phone}",
+                        fontSize = 13.sp,
+                        color = colors.mutedForeground
+                    )
+                    HorizontalDivider(color = colors.border)
+                    
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        // New Registration Template
+                        TemplateOption(
+                            title = viewModel.t("whatsappNewRegistration"),
+                            subtitle = viewModel.t("welcomeMessageDetails"),
+                            icon = Icons.Default.PersonAdd,
+                            onClick = {
+                                sendWhatsAppMessage(
+                                    customer = customer,
+                                    message = generateNewRegistrationMessage(customer, viewModel),
+                                    context = context
+                                )
+                                showWhatsAppTemplateDialog = null
+                            }
+                        )
+                        
+                        // Remaining Days Template
+                        TemplateOption(
+                            title = viewModel.t("whatsappRemainingDays"),
+                            subtitle = viewModel.t("currentStatusDetails"),
+                            icon = Icons.Default.Schedule,
+                            onClick = {
+                                sendWhatsAppMessage(
+                                    customer = customer,
+                                    message = generateRemainingDaysMessage(customer, viewModel),
+                                    context = context
+                                )
+                                showWhatsAppTemplateDialog = null
+                            }
+                        )
+                        
+                        // Plan Expired Template
+                        TemplateOption(
+                            title = viewModel.t("whatsappPlanExpired"),
+                            subtitle = viewModel.t("urgentRenewalDetails"),
+                            icon = Icons.Default.Warning,
+                            onClick = {
+                                sendWhatsAppMessage(
+                                    customer = customer,
+                                    message = generatePlanExpiredMessage(customer, viewModel),
+                                    context = context
+                                )
+                                showWhatsAppTemplateDialog = null
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private fun sendWhatsAppMessage(customer: Customer, message: String, context: android.content.Context) {
+    try {
+        val cleanPhone = customer.phone.replace(Regex("[^0-9]"), "").let {
+            if (it.length == 10) "91$it" else it
+        }
+        val encodedMessage = Uri.encode(message)
+        val url = "https://wa.me/$cleanPhone?text=$encodedMessage"
+        val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+        context.startActivity(intent)
+    } catch (e: ActivityNotFoundException) {
+        Toast.makeText(context, "WhatsApp is not installed", Toast.LENGTH_SHORT).show()
+    } catch (e: Exception) {
+        Toast.makeText(context, "Unable to open WhatsApp", Toast.LENGTH_SHORT).show()
+    }
+}
+
+@Composable
+private fun TemplateOption(
+    title: String,
+    subtitle: String,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val colors = BhojnifyTheme.colors
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(14.dp))
+            .background(colors.background)
+            .clickable { onClick() }
+            .padding(16.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(14.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(44.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(colors.secondary),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, null, tint = colors.primary, modifier = Modifier.size(22.dp))
+            }
+            Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = title,
+                    color = colors.foreground,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = subtitle,
+                    color = colors.mutedForeground,
+                    fontSize = 12.sp
+                )
+            }
+            Icon(
+                Icons.Default.ChevronRight,
+                null,
+                tint = colors.mutedForeground,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }

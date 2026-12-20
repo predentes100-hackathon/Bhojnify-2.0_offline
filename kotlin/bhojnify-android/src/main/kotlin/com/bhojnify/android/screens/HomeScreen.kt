@@ -1,5 +1,7 @@
 package com.bhojnify.android.screens
 
+import com.bhojnify.android.utils.formatRupees
+import com.bhojnify.android.utils.formatRupeesCompact
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 import androidx.compose.foundation.background
@@ -28,11 +30,14 @@ import com.bhojnify.android.theme.BhojnifyTheme
 import com.bhojnify.android.viewmodel.MessViewModel
 import com.bhojnify.core.i18n.Language
 import com.bhojnify.core.service.DateUtils
+import com.bhojnify.core.model.isActiveOn
 import java.time.LocalDate
 
 @Composable
 fun HomeScreen(navController: NavController, viewModel: MessViewModel) {
     val colors = BhojnifyTheme.colors
+    val homeScope = androidx.compose.runtime.rememberCoroutineScope()
+    val homeSnackbar = LocalSnackbarHostState.current
     val state by viewModel.state.collectAsStateWithLifecycle()
 
     val profile = state.profile
@@ -55,14 +60,19 @@ fun HomeScreen(navController: NavController, viewModel: MessViewModel) {
     }
     val dueReminders = remember(reminders, currentDate) { reminders.filter { it.dueDate <= currentDate } }
 
-    val todayMealsCount = remember(customers, state.leaves, todayLabel) {
-        listOf(com.bhojnify.core.model.Meal.LUNCH, com.bhojnify.core.model.Meal.DINNER).sumOf { meal ->
-            com.bhojnify.core.service.AttendanceCalculator.summaryFor(todayLabel, meal, customers, state.leaves).present
+    val todaySummaries = remember(customers, state.leaves, todayLabel) {
+        listOf(com.bhojnify.core.model.Meal.LUNCH, com.bhojnify.core.model.Meal.DINNER).map { meal ->
+            com.bhojnify.core.service.AttendanceCalculator.summaryFor(todayLabel, meal, customers, state.leaves)
         }
     }
-    val activeCustomerCount = remember(customers) { customers.count { !DateUtils.getExpiryInfo(it.expiryDate).isExpired } }
-    val todayAttendanceRate = remember(activeCustomerCount, todayMealsCount) {
-        if (activeCustomerCount > 0) (todayMealsCount * 100) / (activeCustomerCount * 3) else 0
+    val todayMealsCount = todaySummaries.sumOf { it.present }
+    // Active = joined on/before today and not past expiry (previously ignored future joiners and used the wall clock, not `today`).
+    val activeCustomerCount = remember(customers, todayLabel) {
+        customers.count { it.isActiveOn(todayLabel) }
+    }
+    // Expected meals respect lunch-only / dinner-only plans instead of assuming 2 per customer.
+    val todayAttendanceRate = todaySummaries.sumOf { it.totalActive }.let { expected ->
+        if (expected > 0) todayMealsCount * 100 / expected else 0
     }
 
     val expiringCustomers = remember(customers, todayLabel) { reactToCustomers(customers, todayLabel) }
@@ -76,12 +86,39 @@ fun HomeScreen(navController: NavController, viewModel: MessViewModel) {
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         Header(
-            eyebrow = "${viewModel.t("ownerWorkspace")} · $todayLabel",
+            eyebrow = "${viewModel.t("ownerWorkspace")}  •  $todayLabel",
             title = viewModel.t("goodMorning", mapOf("name" to (profile.name.ifEmpty { viewModel.t("owner") }))),
             subtitle = profile.messName.ifEmpty { viewModel.t("herePulse") },
             actionContentDescription = viewModel.t("profile"),
             onActionClick = { navController.navigate(Routes.PROFILE) }
         )
+
+        // Nudge the owner when their data has no recent off-phone copy.
+        val homeContext = androidx.compose.ui.platform.LocalContext.current
+        val lastBackup by com.bhojnify.android.utils.AutoBackup.lastBackup(homeContext).collectAsStateWithLifecycle()
+        val backupDays = lastBackup?.let { java.util.concurrent.TimeUnit.MILLISECONDS.toDays(System.currentTimeMillis() - it) }
+        androidx.compose.animation.AnimatedVisibility(visible = customers.isNotEmpty() && (backupDays == null || backupDays >= 7)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(20.dp))
+                    .background(colors.destructive)
+                    .tappable { navController.navigate(Routes.PROFILE) }
+                    .padding(14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Icon(Icons.Default.Backup, null, tint = colors.destructiveForeground, modifier = Modifier.size(22.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(viewModel.t("backupNeededTitle"), color = colors.destructiveForeground, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text(
+                        if (backupDays == null) viewModel.t("backupNever") else viewModel.t("backupDaysAgo", mapOf("days" to backupDays)),
+                        color = colors.destructiveForeground.copy(alpha = 0.85f), fontSize = 12.sp
+                    )
+                }
+                Icon(Icons.Default.ChevronRight, null, tint = colors.destructiveForeground, modifier = Modifier.size(18.dp))
+            }
+        }
 
         if (expiringCustomers.isNotEmpty()) {
             Box(
@@ -177,7 +214,10 @@ fun HomeScreen(navController: NavController, viewModel: MessViewModel) {
                             modifier = Modifier
                                 .clip(RoundedCornerShape(10.dp))
                                 .background(colors.accentForeground)
-                                .clickable { viewModel.resolveReminder(reminder.id) }
+                                .tappable {
+                                    viewModel.resolveReminder(reminder.id)
+                                    homeScope.offerUndo(homeSnackbar, viewModel.t("reminderResolved"), viewModel.t("undo")) { viewModel.restoreReminder(reminder) }
+                                }
                                 .padding(horizontal = 10.dp, vertical = 8.dp)
                         ) {
                             Text(text = viewModel.t("resolve"), color = colors.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold)
@@ -198,7 +238,7 @@ fun HomeScreen(navController: NavController, viewModel: MessViewModel) {
             horizontalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             Column(modifier = Modifier.weight(1f)) {
-                Text(text = viewModel.t("todayAtGlance").uppercase(), color = colors.accent, fontSize = 10.sp, fontWeight = FontWeight.Bold, letterSpacing = 1.4.sp)
+                Text(text = viewModel.t("todayAtGlance"), color = colors.accent, fontSize = 11.sp, fontWeight = FontWeight.Bold, letterSpacing = 0.5.sp)
                 Text(text = viewModel.t("keepKitchenMoving"), color = colors.card, fontSize = 23.sp, fontWeight = FontWeight.Bold)
                 Text(text = viewModel.t("operationsSteady"), color = colors.card.copy(alpha = 0.75f), fontSize = 12.sp)
             }
@@ -210,47 +250,45 @@ fun HomeScreen(navController: NavController, viewModel: MessViewModel) {
         if (isWide) {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 StatCard(
-                    label = viewModel.t("mealsServed").uppercase(),
+                    label = viewModel.t("mealsServed"),
                     value = "$todayMealsCount",
-                    detail = "$todayAttendanceRate% rate today",
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable { navController.navigate(Routes.ATTENDANCE) }
+                    detail = viewModel.t("rateToday", mapOf("rate" to todayAttendanceRate)),
+                    modifier = Modifier.weight(1f),
+                    onClick = { navController.navigate(Routes.ATTENDANCE) }
                 )
                 StatCard(
-                    label = viewModel.t("revenue").uppercase(),
-                    value = "₹${"%.1f".format(revenue / 1000.0)}k",
+                    label = viewModel.t("revenue"),
+                    value = formatRupeesCompact(revenue),
                     detail = viewModel.t("thisMonth"),
                     tone = BadgeTone.AMBER,
                     modifier = Modifier.weight(1f)
                 )
                 StatCard(
-                    label = viewModel.t("expenses").uppercase(),
-                    value = "₹${"%.1f".format(spend / 1000.0)}k",
+                    label = viewModel.t("expenses"),
+                    value = formatRupeesCompact(spend),
                     detail = viewModel.t("thisMonth"),
                     tone = BadgeTone.RED,
                     modifier = Modifier.weight(1f)
                 )
                 StatCard(
-                    label = viewModel.t("activeMembers").uppercase(),
+                    label = viewModel.t("activeMembers"),
                     value = "$activeCustomerCount",
-                    detail = "${customers.size} total",
+                    detail = viewModel.t("totalCount", mapOf("count" to customers.size)),
                     modifier = Modifier.weight(1f)
                 )
             }
         } else {
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 StatCard(
-                    label = viewModel.t("mealsServed").uppercase(),
+                    label = viewModel.t("mealsServed"),
                     value = "$todayMealsCount",
-                    detail = "$todayAttendanceRate% rate today",
-                    modifier = Modifier
-                        .weight(1f)
-                        .clickable { navController.navigate(Routes.ATTENDANCE) }
+                    detail = viewModel.t("rateToday", mapOf("rate" to todayAttendanceRate)),
+                    modifier = Modifier.weight(1f),
+                    onClick = { navController.navigate(Routes.ATTENDANCE) }
                 )
                 StatCard(
-                    label = viewModel.t("revenue").uppercase(),
-                    value = "₹${"%.1f".format(revenue / 1000.0)}k",
+                    label = viewModel.t("revenue"),
+                    value = formatRupeesCompact(revenue),
                     detail = viewModel.t("thisMonth"),
                     tone = BadgeTone.AMBER,
                     modifier = Modifier.weight(1f)
@@ -258,16 +296,16 @@ fun HomeScreen(navController: NavController, viewModel: MessViewModel) {
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 StatCard(
-                    label = viewModel.t("expenses").uppercase(),
-                    value = "₹${"%.1f".format(spend / 1000.0)}k",
+                    label = viewModel.t("expenses"),
+                    value = formatRupeesCompact(spend),
                     detail = viewModel.t("thisMonth"),
                     tone = BadgeTone.RED,
                     modifier = Modifier.weight(1f)
                 )
                 StatCard(
-                    label = viewModel.t("activeMembers").uppercase(),
+                    label = viewModel.t("activeMembers"),
                     value = "$activeCustomerCount",
-                    detail = "${customers.size} total",
+                    detail = viewModel.t("totalCount", mapOf("count" to customers.size)),
                     modifier = Modifier.weight(1f)
                 )
             }
