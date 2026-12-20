@@ -2,6 +2,7 @@ package com.bhojnify.android.screens
 
 import android.app.DatePickerDialog
 import androidx.compose.foundation.background
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -93,72 +94,74 @@ fun AttendanceScreen(navController: NavController, viewModel: MessViewModel) {
         }.show()
     }
 
-    Column(
+    val monthScroll = rememberScrollState()
+
+    // One scrolling list for the whole screen: the controls scroll away so customers get the full height.
+    LazyColumn(
         modifier = Modifier
             .fillMaxSize()
             .background(colors.background)
-            .padding(horizontal = 16.dp)
+            .imePadding(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, bottom = 32.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
     ) {
-        Header(
-            eyebrow = "${viewModel.t("attendanceRegister")}  •  ${viewModel.t("today")}",
-            title = viewModel.t("attendance"),
-            subtitle = viewModel.t("attendanceDerivedSubtitle")
-        )
-        ViewToggle(selectedView, colors, viewModel) { selectedView = it }
-        Spacer(Modifier.height(10.dp))
-        DateControls(
-            selectedDate = selectedDate,
-            today = today,
-            month = monthValue,
-            view = selectedView,
-            colors = colors,
-            viewModel = viewModel,
-            onPrevious = {
-                if (selectedView == AttendanceView.DAY) selectedDate = DateUtils.addDays(selectedDate, -1)
-                else month = DateUtils.previousYearMonth(month)
-            },
-            onNext = {
-                if (selectedView == AttendanceView.DAY) selectedDate = DateUtils.addDays(selectedDate, 1)
-                else month = DateUtils.nextYearMonth(month)
-            },
-            onToday = { selectedDate = today; month = today.take(7); selectedView = AttendanceView.DAY },
-            onDatePicker = ::openDatePicker,
-            canGoNext = selectedView == AttendanceView.MONTH || selectedDate < today
-        )
-        Spacer(Modifier.height(10.dp))
-        MealTabs(selectedMeal, colors) { selectedMeal = it }
-        Spacer(Modifier.height(10.dp))
-        SummaryGrid(summary, colors, viewModel)
-        Spacer(Modifier.height(10.dp))
-        if (selectedView == AttendanceView.DAY) {
-            FormField(
-                label = viewModel.t("searchCustomers"),
-                value = search,
-                onValueChange = { search = it },
-                placeholder = viewModel.t("searchCustomersPlaceholder")
+        item(key = "header") {
+            Header(
+                eyebrow = "${viewModel.t("attendanceRegister")}  •  ${viewModel.t("today")}",
+                title = viewModel.t("attendance"),
+                subtitle = viewModel.t("attendanceDerivedSubtitle")
             )
-            FilterChips(statusFilter, colors, viewModel) { statusFilter = it }
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().weight(1f),
-                contentPadding = PaddingValues(bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                items(filteredRows, key = { it.first.id }) { (customer, status) ->
-                    DayCustomerRow(customer, status, state.leaves, selectedDate, colors, viewModel)
-                }
-                if (filteredRows.isEmpty()) {
-                    item { EmptyState(Icons.Default.CalendarMonth, viewModel.t("noAttendanceCustomers"), viewModel.t("noAttendanceCustomersDetail")) }
-                }
+        }
+        item(key = "view_toggle") { ViewToggle(selectedView, colors, viewModel) { selectedView = it } }
+        item(key = "date_controls") {
+            DateControls(
+                selectedDate = selectedDate,
+                today = today,
+                month = monthValue,
+                view = selectedView,
+                colors = colors,
+                viewModel = viewModel,
+                onPrevious = {
+                    if (selectedView == AttendanceView.DAY) selectedDate = DateUtils.addDays(selectedDate, -1)
+                    else month = DateUtils.previousYearMonth(month)
+                },
+                onNext = {
+                    if (selectedView == AttendanceView.DAY) selectedDate = DateUtils.addDays(selectedDate, 1)
+                    else month = DateUtils.nextYearMonth(month)
+                },
+                onToday = { selectedDate = today; month = today.take(7); selectedView = AttendanceView.DAY },
+                onDatePicker = ::openDatePicker,
+                canGoNext = selectedView == AttendanceView.MONTH || selectedDate < today
+            )
+        }
+        item(key = "meal_tabs") { MealTabs(selectedMeal, colors) { selectedMeal = it } }
+        item(key = "summary") { SummaryGrid(summary, colors, viewModel) }
+
+        if (selectedView == AttendanceView.DAY) {
+            item(key = "search") {
+                FormField(
+                    label = viewModel.t("searchCustomers"),
+                    value = search,
+                    onValueChange = { search = it },
+                    placeholder = viewModel.t("searchCustomersPlaceholder")
+                )
+            }
+            item(key = "filters") { FilterChips(statusFilter, colors, viewModel) { statusFilter = it } }
+            items(filteredRows, key = { it.first.id }) { (customer, status) ->
+                DayCustomerRow(customer, status, state.leaves, selectedDate, colors, viewModel, Modifier.animateItem())
+            }
+            if (filteredRows.isEmpty()) {
+                item(key = "empty") { EmptyState(Icons.Default.CalendarMonth, viewModel.t("noAttendanceCustomers"), viewModel.t("noAttendanceCustomersDetail")) }
             }
         } else {
-            MonthRegister(
+            monthRegister(
                 month = monthValue,
                 customers = state.customers,
-                leaves = state.leaves,
                 matrix = monthMatrix,
                 today = today,
                 colors = colors,
                 viewModel = viewModel,
+                horizontal = monthScroll,
                 onDayClick = { date -> selectedDate = date; selectedView = AttendanceView.DAY }
             )
         }
@@ -228,21 +231,36 @@ private fun MealTabs(selected: Meal, colors: com.bhojnify.android.theme.Bhojnify
 
 @Composable
 private fun SummaryGrid(summary: com.bhojnify.core.service.AttendanceSummary, colors: com.bhojnify.android.theme.BhojnifyColors, viewModel: MessViewModel) {
-    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StatCard(viewModel.t("present"), summary.present.toString(), modifier = Modifier.weight(1f))
-            StatCard(viewModel.t("onLeave"), summary.onLeave.toString(), tone = BadgeTone.AMBER, modifier = Modifier.weight(1f))
-        }
-        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            StatCard(viewModel.t("totalActive"), summary.totalActive.toString(), tone = BadgeTone.GRAY, modifier = Modifier.weight(1f))
-            StatCard(viewModel.t("attendanceRate"), "${summary.attendancePercent}%", modifier = Modifier.weight(1f))
-        }
+    // A single compact row (was a 2x2 grid of 112dp cards that took half the screen).
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxWidth()) {
+        SummaryTile(viewModel.t("present"), summary.present.toString(), colors.primary, colors.primaryForeground, Modifier.weight(1f))
+        SummaryTile(viewModel.t("onLeave"), summary.onLeave.toString(), colors.accent, colors.accentForeground, Modifier.weight(1f))
+        SummaryTile(viewModel.t("totalActive"), summary.totalActive.toString(), colors.muted, colors.foreground, Modifier.weight(1f))
+        SummaryTile(viewModel.t("attendanceRate"), "${summary.attendancePercent}%", colors.secondary, colors.primary, Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun SummaryTile(label: String, value: String, bg: Color, fg: Color, modifier: Modifier) {
+    Column(
+        modifier.clip(RoundedCornerShape(14.dp)).background(bg).padding(horizontal = 8.dp, vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        androidx.compose.animation.AnimatedContent(
+            targetState = value,
+            transitionSpec = {
+                (androidx.compose.animation.slideInVertically { it / 2 } + androidx.compose.animation.fadeIn()) togetherWith
+                    (androidx.compose.animation.slideOutVertically { -it / 2 } + androidx.compose.animation.fadeOut())
+            },
+            label = "summary_value"
+        ) { v -> Text(v, color = fg, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+        Text(label, color = fg.copy(alpha = 0.8f), fontSize = 10.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
     }
 }
 
 @Composable
 private fun FilterChips(selected: AttendanceStatus?, colors: com.bhojnify.android.theme.BhojnifyColors, viewModel: MessViewModel, onSelect: (AttendanceStatus?) -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
         listOf(null to viewModel.t("all"), AttendanceStatus.PRESENT to viewModel.t("present"), AttendanceStatus.ON_LEAVE to viewModel.t("onLeave"), AttendanceStatus.NOT_ACTIVE to viewModel.t("notActive")).forEach { (status, label) ->
             Box(Modifier.heightIn(min = 44.dp).clickable { onSelect(status) }, contentAlignment = Alignment.Center) { Badge(label, if (selected == status) BadgeTone.GREEN else BadgeTone.GRAY) }
         }
@@ -250,9 +268,9 @@ private fun FilterChips(selected: AttendanceStatus?, colors: com.bhojnify.androi
 }
 
 @Composable
-private fun DayCustomerRow(customer: com.bhojnify.core.model.Customer, status: AttendanceStatus, leaves: List<com.bhojnify.core.model.LeaveRequest>, date: String, colors: com.bhojnify.android.theme.BhojnifyColors, viewModel: MessViewModel) {
+private fun DayCustomerRow(customer: com.bhojnify.core.model.Customer, status: AttendanceStatus, leaves: List<com.bhojnify.core.model.LeaveRequest>, date: String, colors: com.bhojnify.android.theme.BhojnifyColors, viewModel: MessViewModel, modifier: Modifier = Modifier) {
     val leave = leaves.firstOrNull { it.customerId == customer.id && it.status != LeaveStatus.DECLINED && date >= it.from && date <= (it.to ?: viewModel.today.value) }
-    Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.card).padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+    Row(modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).background(colors.card).padding(12.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
         Box(Modifier.size(44.dp).clip(RoundedCornerShape(13.dp)).background(colors.secondary), contentAlignment = Alignment.Center) { Text(customer.name.take(1).uppercase(), color = colors.primary, fontWeight = FontWeight.Bold, fontSize = 18.sp) }
         Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(customer.name, color = colors.foreground, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -276,34 +294,44 @@ private fun statusTone(status: AttendanceStatus) = when (status) {
     else -> BadgeTone.GRAY
 }
 
-@Composable
-private fun MonthRegister(month: YearMonth, customers: List<com.bhojnify.core.model.Customer>, leaves: List<com.bhojnify.core.model.LeaveRequest>, matrix: Map<String, Map<String, AttendanceStatus>>, today: String, colors: com.bhojnify.android.theme.BhojnifyColors, viewModel: MessViewModel, onDayClick: (String) -> Unit) {
-    val horizontal = rememberScrollState()
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+private fun androidx.compose.foundation.lazy.LazyListScope.monthRegister(
+    month: YearMonth,
+    customers: List<com.bhojnify.core.model.Customer>,
+    matrix: Map<String, Map<String, AttendanceStatus>>,
+    today: String,
+    colors: com.bhojnify.android.theme.BhojnifyColors,
+    viewModel: MessViewModel,
+    horizontal: androidx.compose.foundation.ScrollState,
+    onDayClick: (String) -> Unit
+) {
     val cellWidth = 42.dp
-    Column(Modifier.fillMaxWidth()) {
-        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.card).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-            Text(viewModel.t("customer"), color = colors.foreground, fontWeight = FontWeight.Bold, modifier = Modifier.width(116.dp).padding(start = 10.dp))
-            Row(Modifier.horizontalScroll(horizontal)) {
-                (1..month.lengthOfMonth()).forEach { day ->
-                    val date = month.atDay(day).toString()
-                    Column(Modifier.width(cellWidth).clickable { onDayClick(date) }, horizontalAlignment = Alignment.CenterHorizontally) {
-                        Text(day.toString(), color = if (date == today) colors.primary else colors.foreground, fontWeight = FontWeight.Bold, fontSize = 12.sp)
-                        Text(month.atDay(day).dayOfWeek.name.take(1), color = colors.mutedForeground, fontSize = 10.sp)
+    // Day header stays pinned while scrolling down through customers.
+    stickyHeader(key = "month_header") {
+        Row(Modifier.fillMaxWidth().background(colors.background).padding(vertical = 4.dp)) {
+            Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).background(colors.card).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(viewModel.t("customer"), color = colors.foreground, fontWeight = FontWeight.Bold, modifier = Modifier.width(116.dp).padding(start = 10.dp))
+                Row(Modifier.horizontalScroll(horizontal)) {
+                    (1..month.lengthOfMonth()).forEach { day ->
+                        val date = month.atDay(day).toString()
+                        Column(Modifier.width(cellWidth).clickable { onDayClick(date) }, horizontalAlignment = Alignment.CenterHorizontally) {
+                            Text(day.toString(), color = if (date == today) colors.primary else colors.foreground, fontWeight = FontWeight.Bold, fontSize = 12.sp)
+                            Text(month.atDay(day).dayOfWeek.name.take(1), color = colors.mutedForeground, fontSize = 10.sp)
+                        }
                     }
                 }
             }
         }
-        LazyColumn(Modifier.fillMaxWidth(), contentPadding = PaddingValues(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            items(customers, key = { it.id }) { customer ->
-                Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.card).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(customer.name, color = colors.foreground, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(116.dp).padding(start = 10.dp))
-                    Row(Modifier.horizontalScroll(rememberScrollState())) {
-                        val values = matrix[customer.id].orEmpty()
-                        (1..month.lengthOfMonth()).forEach { day ->
-                            val date = month.atDay(day).toString()
-                            MonthCell(values[date], date == today, cellWidth, colors)
-                        }
-                    }
+    }
+    items(customers, key = { "month_${it.id}" }) { customer ->
+        Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(colors.card).padding(vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(customer.name, color = colors.foreground, fontSize = 12.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.width(116.dp).padding(start = 10.dp))
+            // Same ScrollState as the header: swiping any row scrolls every row and the day numbers together.
+            Row(Modifier.horizontalScroll(horizontal)) {
+                val values = matrix[customer.id].orEmpty()
+                (1..month.lengthOfMonth()).forEach { day ->
+                    val date = month.atDay(day).toString()
+                    MonthCell(values[date], date == today, cellWidth, colors)
                 }
             }
         }

@@ -1,5 +1,11 @@
 package com.bhojnify.android.screens
 
+import com.bhojnify.android.utils.formatRupees
+import com.bhojnify.android.utils.Receipt
+import com.bhojnify.android.utils.ShareFiles
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Share
+import com.bhojnify.android.utils.formatRupeesCompact
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -12,6 +18,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.ArrowDropDown
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Payment
 import androidx.compose.material.icons.filled.Receipt
@@ -63,6 +70,23 @@ fun PaymentsScreen(navController: NavController, viewModel: MessViewModel) {
     var showCustomerPicker by remember { mutableStateOf(false) }
 
     val selectedCustomer = customers.find { it.id == selectedCustomerId }
+    var paymentQuery by remember { mutableStateOf("") }
+    var shownPayments by remember { mutableIntStateOf(PAGE) }
+    val customerNames = remember(customers) { customers.associate { it.id to it.name } }
+    // Search across note, method, date, amount and the linked customer's name.
+    val filteredPayments = remember(payments, paymentQuery, customerNames) {
+        val q = paymentQuery.trim().lowercase()
+        if (q.isEmpty()) payments else payments.filter { p ->
+            listOfNotNull(p.note, p.method, p.date, p.amount.toBigDecimal().stripTrailingZeros().toPlainString(), customerNames[p.customerId])
+                .any { it.lowercase().contains(q) }
+        }
+    }
+    val receiptLabels = Receipt.Labels(
+        title = viewModel.t("paymentReceipt"), receiptNo = viewModel.t("receiptNo"), date = viewModel.t("date"),
+        customer = viewModel.t("customer"), plan = viewModel.t("plan"), validTill = viewModel.t("validTill"),
+        method = viewModel.t("paymentMethod"), note = viewModel.t("note"), amount = viewModel.t("amount"),
+        thanks = viewModel.t("receiptThanks")
+    )
     var attemptedSubmit by remember { mutableStateOf(false) }
     val amountDouble = amount.toDoubleOrNull()
     val isAmountError = (amount.isNotBlank() && (amountDouble == null || amountDouble <= 0.0)) || (attemptedSubmit && (amountDouble == null || amountDouble <= 0.0))
@@ -140,24 +164,6 @@ fun PaymentsScreen(navController: NavController, viewModel: MessViewModel) {
                     Text(text = viewModel.t("ledgerUpToDate"), color = colors.primaryForeground, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     Text(text = viewModel.t("recordsStayOnDevice"), color = colors.primaryForeground.copy(alpha = 0.76f), fontSize = 11.sp, modifier = Modifier.padding(top = 4.dp))
                 }
-            }
-        }
-
-        item(key = "past_payments_heading") {
-            SectionHeading(title = viewModel.t("pastPayments"))
-        }
-
-        if (payments.isEmpty()) {
-            item(key = "empty_state") {
-                EmptyState(
-                    icon = Icons.Default.Payment,
-                    title = viewModel.t("noPaymentsFound"),
-                    detail = viewModel.t("noPaymentsFoundDetail")
-                )
-            }
-        } else {
-            items(payments, key = { it.id }) { payment ->
-                PaymentRow(payment = payment, localizedMethod = viewModel.localized(payment.method))
             }
         }
 
@@ -314,14 +320,79 @@ fun PaymentsScreen(navController: NavController, viewModel: MessViewModel) {
                 )
             }
         }
+
+        item(key = "past_payments_heading") {
+            SectionHeading(title = viewModel.t("pastPayments"), action = if (payments.isNotEmpty()) "${filteredPayments.size}" else null)
+        }
+
+        if (payments.size > 5) {
+            item(key = "payment_search") {
+                OutlinedTextField(
+                    value = paymentQuery,
+                    onValueChange = { paymentQuery = it; shownPayments = PAGE },
+                    placeholder = { Text(viewModel.t("searchPayments")) },
+                    leadingIcon = { Icon(Icons.Default.Search, null) },
+                    singleLine = true,
+                    shape = RoundedCornerShape(13.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+            }
+        }
+
+        if (payments.isEmpty()) {
+            item(key = "empty_state") {
+                EmptyState(
+                    icon = Icons.Default.Payment,
+                    title = viewModel.t("noPaymentsFound"),
+                    detail = viewModel.t("noPaymentsFoundDetail")
+                )
+            }
+        } else {
+            items(filteredPayments.take(shownPayments), key = { it.id }) { payment ->
+                PaymentRow(
+                    payment = payment,
+                    localizedMethod = viewModel.localized(payment.method),
+                    deleteLabel = viewModel.t("deletePayment"),
+                    receiptLabel = viewModel.t("shareReceipt"),
+                    customerName = customerNames[payment.customerId],
+                    modifier = Modifier.animateItem(),
+                    onReceipt = {
+                        val file = Receipt.render(context, payment, customers.find { it.id == payment.customerId }, state.profile, receiptLabels)
+                        ShareFiles.share(context, file, "image/png", viewModel.t("shareReceipt"))
+                    },
+                    onDelete = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        viewModel.deletePayment(payment.id)
+                        scope.launch {
+                            val result = snackbarHostState.showSnackbar(viewModel.t("paymentDeleted"), actionLabel = viewModel.t("undo"), duration = SnackbarDuration.Short)
+                            if (result == SnackbarResult.ActionPerformed) viewModel.restorePayment(payment)
+                        }
+                    }
+                )
+            }
+            if (filteredPayments.size > shownPayments) {
+                item(key = "show_more_payments") {
+                    TextButton(onClick = { shownPayments += PAGE }, modifier = Modifier.fillMaxWidth()) {
+                        Text(viewModel.t("showMoreCount", mapOf("count" to filteredPayments.size - shownPayments)))
+                    }
+                }
+            }
+        }
     }
 }
+
+private const val PAGE = 30
 
 @Composable
 fun PaymentRow(
     payment: Payment,
     localizedMethod: String,
-    modifier: Modifier = Modifier
+    deleteLabel: String = "",
+    receiptLabel: String = "",
+    customerName: String? = null,
+    modifier: Modifier = Modifier,
+    onReceipt: (() -> Unit)? = null,
+    onDelete: (() -> Unit)? = null
 ) {
     val colors = BhojnifyTheme.colors
 
@@ -346,8 +417,18 @@ fun PaymentRow(
         }
         Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(3.dp)) {
             Text(text = payment.note, color = colors.foreground, fontSize = 14.sp, fontWeight = FontWeight.Bold)
-            Text(text = "${payment.date} · $localizedMethod", color = colors.mutedForeground, fontSize = 11.sp)
+            Text(text = listOfNotNull(payment.date, localizedMethod, customerName).joinToString(" · "), color = colors.mutedForeground, fontSize = 11.sp)
         }
-        Text(text = "₹${"%,.0f".format(payment.amount)}", color = colors.foreground, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        Text(text = formatRupees(payment.amount), color = colors.foreground, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+        if (onReceipt != null) {
+            IconButton(onClick = onReceipt) {
+                Icon(Icons.Default.Share, contentDescription = receiptLabel, tint = colors.primary, modifier = Modifier.size(18.dp))
+            }
+        }
+        if (onDelete != null) {
+            IconButton(onClick = onDelete) {
+                Icon(Icons.Default.Delete, contentDescription = deleteLabel, tint = colors.mutedForeground, modifier = Modifier.size(18.dp))
+            }
+        }
     }
 }

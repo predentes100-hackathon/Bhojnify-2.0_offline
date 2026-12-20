@@ -4,6 +4,10 @@ import com.bhojnify.core.model.Customer
 import com.bhojnify.core.model.LeaveRequest
 import com.bhojnify.core.model.LeaveStatus
 import com.bhojnify.core.service.DateUtils
+import com.bhojnify.core.service.LeaveRules
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
+import kotlinx.coroutines.launch
 
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -57,21 +61,17 @@ fun LeaveScreen(navController: NavController, viewModel: MessViewModel) {
     var completingLeaveId by remember { mutableStateOf<String?>(null) }
     var returnDateInput by remember { mutableStateOf(todayStr) }
 
-    val pendingLeaves = leaves.filter { it.status == LeaveStatus.PENDING || it.to == null }
+    val scope = rememberCoroutineScope()
+    val snackbarHostState = LocalSnackbarHostState.current
+    val haptics = LocalHapticFeedback.current
+    val pendingLeaves = leaves.filter { it.status == LeaveStatus.PENDING }
     val selectedCustomer = customers.find { it.id == customerId }
-    val usedLeaveDays = selectedCustomer?.let { customer ->
-        val start = customer.lastRenewedAt ?: customer.joiningDate
-        leaves.filter { it.customerId == customer.id && it.status != LeaveStatus.DECLINED }.sumOf {
-            val end = minOf(it.to ?: todayStr, todayStr)
-            if (end < start) 0L else DateUtils.daysBetween(maxOf(it.from, start), end) + 1
-        }
+    // The leave being edited must not count against its own limit.
+    val usedLeaveDays = selectedCustomer?.let { LeaveRules.usedDays(it, leaves, todayStr, excludeId = editingLeaveId) } ?: 0L
+    val maxLeaveDays = selectedCustomer?.let { LeaveRules.limitFor(it, state.policies) } ?: state.policies.maxLeaveDays
+    val projectedLeaveDays = selectedCustomer?.takeIf { LeaveRules.isIsoDate(from.trim()) }?.let {
+        LeaveRules.countedDays(LeaveRequest("draft", it.id, from.trim(), to.trim().ifEmpty { null }), it, todayStr)
     } ?: 0L
-    val maxLeaveDays = selectedCustomer?.maxLeaveDays ?: state.policies.maxLeaveDays
-    val projectedLeaveDays = run {
-        val cycleStart = selectedCustomer?.lastRenewedAt ?: selectedCustomer?.joiningDate ?: from
-        val end = minOf(to.trim().ifEmpty { todayStr }, todayStr)
-        if (end < cycleStart) 0L else DateUtils.daysBetween(maxOf(from.trim(), cycleStart), end) + 1
-    }
 
     val resetForm = {
         customerId = customers.firstOrNull()?.id ?: ""
@@ -84,24 +84,19 @@ fun LeaveScreen(navController: NavController, viewModel: MessViewModel) {
     }
 
     val saveLeave = {
-        if (customerId.isEmpty() || from.trim().isEmpty()) {
-            Toast.makeText(context, viewModel.t("leaveRequiredMessage"), Toast.LENGTH_SHORT).show()
+        val toDate = to.trim().ifEmpty { null }
+        val error = viewModel.validateLeave(customerId, from.trim(), toDate, editingLeaveId, overrideLimit)
+        if (error != null) {
+            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+            Toast.makeText(context, viewModel.t(error.messageKey), Toast.LENGTH_LONG).show()
         } else {
-            val toDate = to.trim().ifEmpty { null }
-            val start = selectedCustomer?.lastRenewedAt ?: selectedCustomer?.joiningDate ?: from.trim()
-            val end = minOf(toDate ?: todayStr, todayStr)
-            val newDays = if (end < start) 0L else DateUtils.daysBetween(maxOf(from.trim(), start), end) + 1
-            val exceedsLimit = usedLeaveDays + newDays > maxLeaveDays
-            if (exceedsLimit && !overrideLimit) {
-                Toast.makeText(context, viewModel.t("leaveLimitExceeded"), Toast.LENGTH_SHORT).show()
+            if (editingLeaveId != null) {
+                viewModel.updateLeave(editingLeaveId!!, from.trim(), toDate, note.trim(), customerId, overrideLimit)
             } else {
-                if (editingLeaveId != null) {
-                    viewModel.updateLeave(editingLeaveId!!, from.trim(), toDate, note.trim(), customerId, overrideLimit)
-                } else {
-                    viewModel.addLeave(customerId, from.trim(), toDate, note.trim(), overrideLimit)
-                }
-                resetForm()
+                viewModel.addLeave(customerId, from.trim(), toDate, note.trim(), overrideLimit)
             }
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            resetForm()
         }
     }
 
@@ -182,16 +177,22 @@ fun LeaveScreen(navController: NavController, viewModel: MessViewModel) {
                         Text(text = viewModel.t("completeLeave"), color = colors.foreground, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                     }
                     Text(text = viewModel.t("autoExtendSub"), color = colors.mutedForeground, fontSize = 12.sp, lineHeight = 17.sp)
-                    FormField(label = viewModel.t("returnDate"), value = returnDateInput, onValueChange = { returnDateInput = it }, placeholder = "YYYY-MM-DD")
+                    DateField(label = viewModel.t("returnDate"), value = returnDateInput, onValueChange = { returnDateInput = it }, confirmLabel = viewModel.t("confirm"), cancelLabel = viewModel.t("cancel"))
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.align(Alignment.End)) {
                         OutlinedButton(onClick = { completingLeaveId = null }) {
                             Text(text = viewModel.t("cancel"))
                         }
                         Button(
                             onClick = {
-                                viewModel.completeLeave(completingLeaveId!!, returnDateInput.trim())
-                                completingLeaveId = null
-                                Toast.makeText(context, viewModel.t("planExtendedNotice"), Toast.LENGTH_SHORT).show()
+                                val leave = leaves.find { it.id == completingLeaveId }
+                                val returnDate = returnDateInput.trim()
+                                if (leave == null || !LeaveRules.isIsoDate(returnDate) || returnDate <= leave.from) {
+                                    Toast.makeText(context, viewModel.t("returnDateInvalid"), Toast.LENGTH_LONG).show()
+                                } else {
+                                    viewModel.completeLeave(leave.id, returnDate)
+                                    completingLeaveId = null
+                                    Toast.makeText(context, viewModel.t("planExtendedNotice"), Toast.LENGTH_SHORT).show()
+                                }
                             },
                             colors = ButtonDefaults.buttonColors(containerColor = colors.primary)
                         ) {
@@ -266,8 +267,8 @@ fun LeaveScreen(navController: NavController, viewModel: MessViewModel) {
                         }
                     }
 
-                    FormField(label = viewModel.t("leaveFrom"), value = from, onValueChange = { from = it }, placeholder = "YYYY-MM-DD")
-                    FormField(label = viewModel.t("leaveToOptional"), value = to, onValueChange = { to = it }, placeholder = viewModel.t("leaveToPlaceholder"))
+                    DateField(label = viewModel.t("leaveFrom"), value = from, onValueChange = { from = it }, confirmLabel = viewModel.t("confirm"), cancelLabel = viewModel.t("cancel"))
+                    DateField(label = viewModel.t("leaveToOptional"), value = to, onValueChange = { to = it }, placeholder = viewModel.t("leaveToPlaceholder"), optional = true, confirmLabel = viewModel.t("confirm"), cancelLabel = viewModel.t("cancel"))
                     FormField(label = viewModel.t("leaveNoteOptional"), value = note, onValueChange = { note = it }, placeholder = viewModel.t("enterLeaveNote"))
 
                     PrimaryButton(
@@ -294,8 +295,10 @@ fun LeaveScreen(navController: NavController, viewModel: MessViewModel) {
             }
         } else {
             items(leaves, key = { it.id }) { leave ->
-                val customer = customers.find { it.id == leave.customerId }
+                // Look up across all customers: the form list only holds currently active ones.
+                val customer = state.customers.find { it.id == leave.customerId }
                 LeaveRow(
+                    modifier = Modifier.animateItem(),
                     leave = leave,
                     customer = customer,
                     pendingLabel = viewModel.t("holidayPending"),
@@ -315,8 +318,12 @@ fun LeaveScreen(navController: NavController, viewModel: MessViewModel) {
                         showForm = true
                     },
                     onDeleteClick = {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
                         viewModel.deleteLeave(leave.id)
-                        Toast.makeText(context, viewModel.t("leaveDeleted"), Toast.LENGTH_SHORT).show()
+                        scope.launch {
+                            val result = snackbarHostState.showSnackbar(viewModel.t("leaveDeleted"), actionLabel = viewModel.t("undo"), duration = SnackbarDuration.Short)
+                            if (result == SnackbarResult.ActionPerformed) viewModel.restoreLeave(leave)
+                        }
                     }
                 )
             }
@@ -366,7 +373,11 @@ fun LeaveRow(
                     } else {
                         Badge(
                             label = statusLabel,
-                            tone = if (leave.status == LeaveStatus.APPROVED) BadgeTone.GREEN else BadgeTone.RED
+                            tone = when (leave.status) {
+                                LeaveStatus.APPROVED -> BadgeTone.GREEN
+                                LeaveStatus.PENDING -> BadgeTone.AMBER
+                                LeaveStatus.DECLINED -> BadgeTone.RED
+                            }
                         )
                     }
                 }

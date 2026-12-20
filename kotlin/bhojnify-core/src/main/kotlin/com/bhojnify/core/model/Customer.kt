@@ -36,5 +36,8 @@ data class Customer(
     val maxLeaveDays: Int? = null
 )
 
+/** Subscription is running on [date]: already joined and not past the expiry date (expiry day itself counts). */
+fun Customer.isActiveOn(date: String): Boolean = joiningDate <= date && expiryDate >= date
+
 fun Customer.effectiveValidityDays(policies: OwnerPolicies): Int = validityDays ?: policies.maxPlanValidityDays
 fun Customer.effectiveMaxLeaveDays(policies: OwnerPolicies): Int = maxLeaveDays ?: policies.maxLeaveDays

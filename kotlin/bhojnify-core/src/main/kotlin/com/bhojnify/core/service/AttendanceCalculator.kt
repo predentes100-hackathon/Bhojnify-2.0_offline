@@ -13,7 +13,8 @@ data class AttendanceSummary(val counts: Map<AttendanceStatus, Int>) {
     val onLeave: Int get() = counts[AttendanceStatus.ON_LEAVE] ?: 0
     val notActive: Int get() = counts[AttendanceStatus.NOT_ACTIVE] ?: 0
     val notInPlan: Int get() = counts[AttendanceStatus.NOT_IN_PLAN] ?: 0
-    val totalActive: Int get() = present + onLeave + notInPlan
+    // Customers whose plan doesn't include this meal (lunch-only at dinner) aren't expected, so they must not drag the rate down.
+    val totalActive: Int get() = present + onLeave
     val attendancePercent: Int get() = if (totalActive == 0) 0 else present * 100 / totalActive
 }
 

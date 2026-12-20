@@ -1,5 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#1D7A58</color>
+    <!-- Brand chili: same as the app primary so icon, splash and UI match. -->
+    <color name="ic_launcher_background">#B83B2D</color>
+    <color name="brand_chili">#B83B2D</color>
     <color name="ic_launcher_accent">#F4C95D</color>
 </resources>

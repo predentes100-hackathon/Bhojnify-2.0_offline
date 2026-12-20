@@ -1,5 +1,7 @@
 package com.bhojnify.android.screens
 
+import com.bhojnify.android.utils.formatRupees
+import com.bhojnify.android.utils.formatRupeesCompact
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 
 import androidx.compose.foundation.background
@@ -111,7 +113,7 @@ fun AdminScreen(navController: NavController, viewModel: MessViewModel) {
             StatCard(
                 label = viewModel.t("attendance").uppercase(),
                 value = "$todayAttendanceCount",
-                detail = "$todayAttendanceRate% rate today",
+                detail = viewModel.t("rateToday", mapOf("rate" to todayAttendanceRate)),
                 modifier = Modifier
                     .weight(1f)
                     .clickable { navController.navigate(Routes.ATTENDANCE) }
@@ -136,7 +138,7 @@ fun AdminScreen(navController: NavController, viewModel: MessViewModel) {
             )
             StatCard(
                 label = viewModel.t("surplus").uppercase(),
-                value = "₹${"%.1f".format((revenue - spend) / 1000.0)}k",
+                value = formatRupeesCompact(revenue - spend),
                 detail = viewModel.t("thisMonth"),
                 modifier = Modifier.weight(1f)
             )

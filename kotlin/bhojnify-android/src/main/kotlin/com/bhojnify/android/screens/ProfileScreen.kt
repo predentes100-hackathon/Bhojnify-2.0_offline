@@ -67,6 +67,7 @@ fun ProfileScreen(
     var auditUnlock by remember { mutableStateOf("") }
     var auditUnlocked by remember { mutableStateOf(false) }
     var showAuditPasswordDialog by remember { mutableStateOf(false) }
+    var auditShown by remember { mutableIntStateOf(20) }
 
     val initials = if (profile.name.isNotEmpty()) {
         profile.name.split(" ").mapNotNull { it.firstOrNull()?.toString() }.take(2).joinToString("").uppercase()
@@ -396,75 +397,8 @@ fun ProfileScreen(
             }
         }
 
-        SectionHeading(title = viewModel.t("dataManagement"))
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(18.dp))
-                .border(1.dp, colors.border, RoundedCornerShape(18.dp))
-                .background(colors.card)
-                .padding(14.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(text = viewModel.t("backupRestoreSubtitle"), fontSize = 12.sp, color = colors.mutedForeground)
-            
-            val exportLauncher = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
-                uri?.let {
-                    if (com.bhojnify.android.utils.BackupManager.exportData(context, it, state)) {
-                        Toast.makeText(context, viewModel.t("dataExportSuccess"), Toast.LENGTH_SHORT).show()
-                    } else {
-                        Toast.makeText(context, viewModel.t("dataExportFailed"), Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-
-            val importLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
-                uri?.let { fileUri ->
-                    val importedState = com.bhojnify.android.utils.BackupManager.importData(context, fileUri, state)
-                    if (importedState != null) {
-                        viewModel.replaceState(importedState)
-                        Toast.makeText(context, viewModel.t("dataImportSuccess"), Toast.LENGTH_SHORT).show()
-                    } else {
-                        Toast.makeText(context, viewModel.t("dataImportFailed"), Toast.LENGTH_SHORT).show()
-                    }
-                }
-            }
-            
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.secondary)
-                     .clickable { exportLauncher.launch("messmate_backup_${LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd_HHmm"))}.json") }
-                        .padding(14.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Upload, null, tint = colors.primary, modifier = Modifier.size(18.dp))
-                        Text(text = viewModel.t("exportBackup"), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = colors.primary)
-                    }
-                }
-
-                Box(
-                    modifier = Modifier
-                        .weight(1f)
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(colors.secondary)
-                        .clickable { importLauncher.launch(arrayOf("application/json", "*/*")) }
-                        .padding(14.dp),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Icon(Icons.Default.Download, null, tint = colors.primary, modifier = Modifier.size(18.dp))
-                        Text(text = viewModel.t("importBackup"), fontSize = 14.sp, fontWeight = FontWeight.Bold, color = colors.primary)
-                    }
-                }
-            }
-        }
+        BackupSection(viewModel)
+        SecuritySection(viewModel, onChangeAuditPassword = { showAuditPasswordDialog = true })
 
         SectionHeading(title = viewModel.t("auditLog"))
         Column(
@@ -473,20 +407,23 @@ fun ProfileScreen(
         ) {
             Text(viewModel.t("auditLogDetail"), color = colors.mutedForeground, fontSize = 12.sp)
             if (!auditUnlocked) {
-                OutlinedTextField(value = auditUnlock, onValueChange = { auditUnlock = it }, label = { Text(viewModel.t("auditPassword")) }, singleLine = true)
+                OutlinedTextField(value = auditUnlock, onValueChange = { auditUnlock = it }, label = { Text(viewModel.t("auditPassword")) }, singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
                 Button(onClick = {
-                    val hash = state.auditPasswordHash ?: com.bhojnify.core.model.AuditSecurity.hashPassword(com.bhojnify.core.model.AuditSecurity.defaultPassword(profile.messName))
-                    if (com.bhojnify.core.model.AuditSecurity.verifyPassword(auditUnlock, hash)) { auditUnlocked = true; auditUnlock = "" }
+                    if (viewModel.verifyAuditPassword(auditUnlock)) { auditUnlocked = true; auditUnlock = "" }
                     else Toast.makeText(context, viewModel.t("auditPasswordIncorrect"), Toast.LENGTH_SHORT).show()
                 }, colors = ButtonDefaults.buttonColors(containerColor = colors.primary)) { Text(viewModel.t("viewAuditLog")) }
             } else {
                 Text(viewModel.t("auditIntegrity", mapOf("status" to if (com.bhojnify.core.model.AuditSecurity.verifyChain(state.auditLog)) viewModel.t("verified") else viewModel.t("tampered"))), color = colors.primary, fontSize = 12.sp, fontWeight = FontWeight.Bold)
-                state.auditLog.asReversed().forEach { entry ->
+                // Newest first, a page at a time: rendering all entries at once made this screen slow.
+                state.auditLog.asReversed().take(auditShown).forEach { entry ->
                     Column(Modifier.fillMaxWidth().background(colors.background).padding(10.dp), verticalArrangement = Arrangement.spacedBy(3.dp)) {
                         Text(entry.timestamp, color = colors.mutedForeground, fontSize = 10.sp)
                         Text(entry.details, color = colors.foreground, fontSize = 12.sp)
                         Text("#${entry.hash.take(12)}", color = colors.mutedForeground, fontSize = 10.sp)
                     }
+                }
+                if (state.auditLog.size > auditShown) {
+                    TextButton(onClick = { auditShown += 20 }) { Text(viewModel.t("showMore"), color = colors.primary) }
                 }
                 Button(onClick = { showAuditPasswordDialog = true }, colors = ButtonDefaults.buttonColors(containerColor = colors.secondary, contentColor = colors.foreground)) { Text(viewModel.t("changeAuditPassword")) }
             }
@@ -497,8 +434,21 @@ fun ProfileScreen(
         AlertDialog(
             onDismissRequest = { showAuditPasswordDialog = false },
             title = { Text(viewModel.t("changeAuditPassword")) },
-            text = { OutlinedTextField(value = auditPassword, onValueChange = { auditPassword = it }, label = { Text(viewModel.t("newAuditPassword")) }, singleLine = true) },
-            confirmButton = { TextButton(onClick = { viewModel.changeAuditPassword(auditPassword); auditPassword = ""; showAuditPasswordDialog = false }) { Text(viewModel.t("save")) } },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(viewModel.t("auditPasswordHint"), fontSize = 12.sp)
+                    OutlinedTextField(value = auditPassword, onValueChange = { auditPassword = it }, label = { Text(viewModel.t("newAuditPassword")) }, singleLine = true, visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation())
+                }
+            },
+            confirmButton = { TextButton(onClick = {
+                // The state manager ignores passwords under 4 characters; say so instead of silently not saving.
+                if (auditPassword.trim().length < 4) {
+                    Toast.makeText(context, viewModel.t("auditPasswordTooShort"), Toast.LENGTH_SHORT).show()
+                } else {
+                    viewModel.changeAuditPassword(auditPassword); auditPassword = ""; showAuditPasswordDialog = false
+                    Toast.makeText(context, viewModel.t("auditPasswordSaved"), Toast.LENGTH_SHORT).show()
+                }
+            }) { Text(viewModel.t("save")) } },
             dismissButton = { TextButton(onClick = { showAuditPasswordDialog = false }) { Text(viewModel.t("cancel")) } }
         )
     }

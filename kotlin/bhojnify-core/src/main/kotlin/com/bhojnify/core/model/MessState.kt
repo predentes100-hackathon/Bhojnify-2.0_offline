@@ -5,7 +5,7 @@ import kotlinx.serialization.Serializable
 
 @Serializable
 data class MessState(
-    val schemaVersion: Int = 1,
+    val schemaVersion: Int = StateMigrations.CURRENT_VERSION,
     val role: Role = Role.OWNER,
     val language: Language = Language.EN,
     val onboardingComplete: Boolean = false,
@@ -34,7 +34,7 @@ data class MessState(
     companion object {
         fun defaultInitialState(): MessState {
             return MessState(
-                schemaVersion = 1,
+                schemaVersion = StateMigrations.CURRENT_VERSION,
                 role = Role.OWNER,
                 language = Language.EN,
                 onboardingComplete = false,

@@ -1,5 +1,7 @@
 package com.bhojnify.android.screens
 
+import com.bhojnify.android.utils.formatRupees
+import com.bhojnify.android.utils.formatRupeesCompact
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -130,6 +132,21 @@ fun ReportScreen(navController: NavController, viewModel: MessViewModel) {
             }
         }
 
+        // Month-end ledger for the accountant: CSV opens in Excel / Google Sheets.
+        val reportContext = androidx.compose.ui.platform.LocalContext.current
+        PrimaryButton(
+            label = viewModel.t("exportMonthCsv", mapOf("month" to monthTitle)),
+            icon = Icons.Default.Share,
+            secondary = true,
+            disabled = !hasAnyData,
+            onClick = {
+                val file = java.io.File(com.bhojnify.android.utils.ShareFiles.dir(reportContext), "bhojnify-$selectedMonth.csv")
+                // UTF-8 BOM so Excel shows ₹ and Marathi text correctly.
+                file.writeText("\uFEFF" + com.bhojnify.core.service.MonthExport.csv(state, selectedMonth), Charsets.UTF_8)
+                com.bhojnify.android.utils.ShareFiles.share(reportContext, file, "text/csv", viewModel.t("exportMonthCsv", mapOf("month" to monthTitle)))
+            }
+        )
+
         // Operating Surplus / Deficit Hero Card
         val isSurplus = summary.operatingSurplus >= 0.0
         val heroBg = if (isSurplus) colors.primary else colors.foreground
@@ -155,7 +172,7 @@ fun ReportScreen(navController: NavController, viewModel: MessViewModel) {
                     letterSpacing = 1.3.sp
                 )
                 Text(
-                    text = (if (isSurplus) "₹" else "-₹") + "%,.0f".format(abs(summary.operatingSurplus)),
+                    text = formatRupees(summary.operatingSurplus),
                     color = colors.primaryForeground,
                     fontSize = 32.sp,
                     fontWeight = FontWeight.Bold,
@@ -204,7 +221,7 @@ fun ReportScreen(navController: NavController, viewModel: MessViewModel) {
                         letterSpacing = 1.1.sp
                     )
                     Text(
-                        text = "₹${"%,.0f".format(summary.totalRevenue)}",
+                        text = formatRupees(summary.totalRevenue),
                         color = colors.foreground,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold
@@ -235,7 +252,7 @@ fun ReportScreen(navController: NavController, viewModel: MessViewModel) {
                         letterSpacing = 1.1.sp
                     )
                     Text(
-                        text = "₹${"%,.0f".format(summary.totalExpenses)}",
+                        text = formatRupees(summary.totalExpenses),
                         color = colors.foreground,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold
@@ -283,14 +300,15 @@ fun ReportScreen(navController: NavController, viewModel: MessViewModel) {
             ) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     Text(
-                        text = viewModel.t("stockValueEstimate").uppercase(),
+                        text = viewModel.t("lowStock").uppercase(),
                         color = colors.mutedForeground,
                         fontSize = 10.sp,
                         fontWeight = FontWeight.Bold,
                         letterSpacing = 1.1.sp
                     )
                     Text(
-                        text = "₹${"%,.0f".format(summary.stockValueEstimate)}",
+                        // Items have no unit price, so a rupee "stock value" would be invented. Show the actionable count instead.
+                        text = "${state.inventory.count { it.quantity <= it.minimum }} / ${state.inventory.size}",
                         color = colors.foreground,
                         fontSize = 20.sp,
                         fontWeight = FontWeight.Bold
@@ -327,7 +345,7 @@ fun ReportScreen(navController: NavController, viewModel: MessViewModel) {
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "₹${"%,.0f".format(amt)} ($pct%)",
+                                text = "${formatRupees(amt)} ($pct%)",
                                 color = colors.mutedForeground,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium
@@ -374,7 +392,7 @@ fun ReportScreen(navController: NavController, viewModel: MessViewModel) {
                                 fontWeight = FontWeight.SemiBold
                             )
                             Text(
-                                text = "₹${"%,.0f".format(amt)} ($pct%)",
+                                text = "${formatRupees(amt)} ($pct%)",
                                 color = colors.mutedForeground,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.Medium

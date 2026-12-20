@@ -1,9 +1,49 @@
-kotlin/.gradle/
-kotlin/.kotlin/
-kotlin/**/bin/
-kotlin/build/
-kotlin/**/build/
-bhojnify-android-debug.apk
+# --- Gradle / Kotlin build output ---
+.gradle/
+.kotlin/
+build/
+**/build/
+# Eclipse/VS Code Java extension output (stale class copies)
+**/bin/
+out/
+
+# --- Android ---
+# Machine-specific SDK path
+local.properties
+*.apk
+*.aab
+*.ap_
+*.dex
+captures/
+.externalNativeBuild/
+.cxx/
+# Signing keys and their passwords: never commit
+*.jks
+*.keystore
+keystore.properties
+signing.properties
+
+# --- IDEs ---
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+.project
+.classpath
+.settings/
+
+# --- Logs, dumps, OS junk ---
+*.log
+*.hprof
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Secrets / env ---
+.env
+.env.*
+
+# --- Legacy Expo / Node (removed project) ---
 node_modules/
 .expo/
-.idea/

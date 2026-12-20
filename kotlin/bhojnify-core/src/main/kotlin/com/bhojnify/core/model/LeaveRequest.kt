@@ -23,5 +23,7 @@ data class LeaveRequest(
     val from: String,
     val to: String? = null,
     val reason: String = "",
-    val status: LeaveStatus = LeaveStatus.PENDING
+    val status: LeaveStatus = LeaveStatus.PENDING,
+    /** Days this leave has already added to the customer's expiry. Lets edits/declines/deletes adjust by the difference instead of stacking. */
+    val appliedExtensionDays: Int = 0
 )

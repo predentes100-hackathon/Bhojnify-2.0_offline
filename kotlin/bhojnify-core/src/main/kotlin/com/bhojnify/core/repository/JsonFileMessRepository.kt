@@ -126,9 +126,12 @@ class JsonFileMessRepository(
         val passwordHash = candidate.auditPasswordHash
             ?: AuditSecurity.hashPassword(AuditSecurity.defaultPassword(candidate.profile.messName))
         val changed = candidate.copy(auditLog = emptyList(), auditPasswordHash = null) != previous.copy(auditLog = emptyList(), auditPasswordHash = null)
-        return if (changed) candidate.copy(auditLog = previous.auditLog + AuditSecurity.append(previous.auditLog, previous, candidate), auditPasswordHash = passwordHash)
+        return if (changed) candidate.copy(auditLog = AuditSecurity.trimmed(previous.auditLog + AuditSecurity.append(previous.auditLog, previous, candidate)), auditPasswordHash = passwordHash)
         else candidate.copy(auditLog = previous.auditLog, auditPasswordHash = previous.auditPasswordHash ?: passwordHash)
     }
+
+    override val recoveryNotice: StateFlow<String?> get() = recoveryMessage.asStateFlow()
+    override fun clearRecoveryNotice() { recoveryMessage.value = null }
 
     override suspend fun retryPersist(): Boolean {
         mutex.withLock { persistToFile(lastState) }

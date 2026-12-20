@@ -32,7 +32,7 @@ class InMemoryMessRepository(
         val previous = _stateFlow.value
         val transformed = transform(previous)
         val changed = transformed.copy(auditLog = emptyList(), auditPasswordHash = null) != previous.copy(auditLog = emptyList(), auditPasswordHash = null)
-        val updated = if (changed) transformed.copy(auditLog = previous.auditLog + AuditSecurity.append(previous.auditLog, previous, transformed), auditPasswordHash = transformed.auditPasswordHash ?: AuditSecurity.hashPassword(AuditSecurity.defaultPassword(transformed.profile.messName))) else transformed.copy(auditLog = previous.auditLog, auditPasswordHash = previous.auditPasswordHash ?: transformed.auditPasswordHash ?: AuditSecurity.hashPassword(AuditSecurity.defaultPassword(transformed.profile.messName)))
+        val updated = if (changed) transformed.copy(auditLog = AuditSecurity.trimmed(previous.auditLog + AuditSecurity.append(previous.auditLog, previous, transformed)), auditPasswordHash = transformed.auditPasswordHash ?: AuditSecurity.hashPassword(AuditSecurity.defaultPassword(transformed.profile.messName))) else transformed.copy(auditLog = previous.auditLog, auditPasswordHash = previous.auditPasswordHash ?: transformed.auditPasswordHash ?: AuditSecurity.hashPassword(AuditSecurity.defaultPassword(transformed.profile.messName)))
         _stateFlow.value = updated
         updated
     }

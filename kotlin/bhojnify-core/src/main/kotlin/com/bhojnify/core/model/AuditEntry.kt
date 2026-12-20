@@ -15,6 +15,11 @@ data class AuditEntry(
 )
 
 object AuditSecurity {
+    /** The log is rewritten on every save; keep it bounded so the state file doesn't grow forever. */
+    const val MAX_ENTRIES = 500
+
+    fun trimmed(entries: List<AuditEntry>): List<AuditEntry> = entries.takeLast(MAX_ENTRIES)
+
     fun defaultPassword(messName: String): String = messName.trim().ifBlank { "Bhojnify" }
 
     fun hashPassword(password: String): String = sha256(password)
@@ -31,8 +36,9 @@ object AuditSecurity {
         return AuditEntry(id, timestamp, "STATE_CHANGE", details, previousHash, hash)
     }
 
+    /** Verifies the retained window. After trimming, the first entry links to a dropped one, so it anchors the chain. */
     fun verifyChain(entries: List<AuditEntry>): Boolean {
-        var previous = "GENESIS"
+        var previous = entries.firstOrNull()?.previousHash ?: "GENESIS"
         return entries.all { entry ->
             val expected = sha256(listOf(entry.id, entry.timestamp, entry.action, entry.details, entry.previousHash).joinToString("|"))
             val valid = entry.previousHash == previous && entry.hash == expected
@@ -52,21 +58,36 @@ private object AuditDiff {
         fun changed(label: String, old: Any?, new: Any?) {
             if (old != new) changes += "$label: ${render(old)} -> ${render(new)}"
         }
+        // Lists are summarised per item (added/removed/edited) instead of dumping the whole list on every save.
+        fun <T> list(label: String, old: List<T>, new: List<T>, id: (T) -> String, name: (T) -> String) {
+            if (old == new) return
+            val oldById = old.associateBy(id)
+            val newById = new.associateBy(id)
+            val added = new.filter { id(it) !in oldById }.map(name)
+            val removed = old.filter { id(it) !in newById }.map(name)
+            val edited = new.filter { item -> oldById[id(item)]?.let { it != item } == true }.map(name)
+            val parts = buildList {
+                if (added.isNotEmpty()) add("added ${added.joinToString()}")
+                if (removed.isNotEmpty()) add("removed ${removed.joinToString()}")
+                if (edited.isNotEmpty()) add("edited ${edited.joinToString()}")
+            }
+            if (parts.isNotEmpty()) changes += "$label: ${parts.joinToString(", ")}"
+        }
         changed("profile", before.profile, after.profile)
         changed("policies", before.policies, after.policies)
-        changed("customers", before.customers, after.customers)
-        changed("leaves", before.leaves, after.leaves)
-        changed("payments", before.payments, after.payments)
-        changed("inventory", before.inventory, after.inventory)
-        changed("menus", before.menus, after.menus)
-        changed("staff", before.staff, after.staff)
-        changed("expenses", before.expenses, after.expenses)
-        changed("reminders", before.reminders, after.reminders)
+        list("customers", before.customers, after.customers, { it.id }) { it.name }
+        list("leaves", before.leaves, after.leaves, { it.id }) { "${it.from}..${it.to ?: "open"} ${it.status}" }
+        list("payments", before.payments, after.payments, { it.id }) { "₹${it.amount} ${it.method} ${it.date}" }
+        list("inventory", before.inventory, after.inventory, { it.id }) { it.name }
+        list("menus", before.menus, after.menus, { it.id }) { "${it.day} ${it.meal} ${it.dish}" }
+        list("staff", before.staff, after.staff, { it.id }) { it.name }
+        list("expenses", before.expenses, after.expenses, { it.id }) { "₹${it.amount} ${it.category} ${it.date}" }
+        list("reminders", before.reminders, after.reminders, { it.id }) { it.title }
         changed("language", before.language, after.language)
         changed("onboardingComplete", before.onboardingComplete, after.onboardingComplete)
         if (before.auditPasswordHash != after.auditPasswordHash) changes += "audit password changed"
-        return changes.joinToString("; ").ifBlank { "No user-visible fields changed" }.take(12000)
+        return changes.joinToString("; ").ifBlank { "No user-visible fields changed" }.take(2000)
     }
 
-    private fun render(value: Any?): String = value.toString().replace("\n", " ").take(3500)
+    private fun render(value: Any?): String = value.toString().replace("\n", " ").take(500)
 }

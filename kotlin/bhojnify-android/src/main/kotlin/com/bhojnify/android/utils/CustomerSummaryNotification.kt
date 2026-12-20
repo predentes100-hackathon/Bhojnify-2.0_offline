@@ -43,7 +43,8 @@ object CustomerSummaryNotification {
         }
     }
 
-    fun update(context: Context, customerCount: Int, date: String) {
+    /** [message]/[title] are already localised by the caller (active-subscription count + date). */
+    fun update(context: Context, title: String, message: String) {
         val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
         if (prefs.getBoolean(DISMISSED_KEY, false)) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
@@ -66,10 +67,9 @@ object CustomerSummaryNotification {
             Intent(context, MainActivity::class.java),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        val message = "$customerCount customers present • $date"
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_menu_my_calendar)
-            .setContentTitle("Bhojnify customer summary")
+            .setContentTitle(title)
             .setContentText(message)
             .setStyle(NotificationCompat.BigTextStyle().bigText(message))
             .setContentIntent(openPendingIntent)

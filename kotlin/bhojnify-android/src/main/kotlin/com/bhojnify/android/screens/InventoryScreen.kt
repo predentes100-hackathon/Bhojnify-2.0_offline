@@ -35,6 +35,10 @@ import java.time.LocalDate
 @Composable
 fun InventoryScreen(navController: NavController, viewModel: MessViewModel) {
     val colors = BhojnifyTheme.colors
+
+    val editScope = rememberCoroutineScope()
+    val editSnackbar = LocalSnackbarHostState.current
+    var editingItem by remember { mutableStateOf<com.bhojnify.core.model.InventoryItem?>(null) }
     val state by viewModel.state.collectAsStateWithLifecycle()
     val context = LocalContext.current
 
@@ -142,7 +146,10 @@ fun InventoryScreen(navController: NavController, viewModel: MessViewModel) {
                     categoryLabel = viewModel.localized(item.category),
                     minLabel = viewModel.t("minimum"),
                     statusLabel = if (low) viewModel.t("low") else viewModel.t("good"),
-                    onDeleteClick = { viewModel.removeInventory(item.id) }
+                    editLabel = viewModel.t("edit"),
+                    onAdjust = { delta -> viewModel.adjustInventory(item.id, delta) },
+                    onEditClick = { editingItem = item },
+                    modifier = Modifier.animateItem()
                 )
             }
         }
@@ -168,7 +175,11 @@ fun InventoryScreen(navController: NavController, viewModel: MessViewModel) {
                     due = due,
                     dueNowLabel = viewModel.t("dueNow"),
                     resolveLabel = viewModel.t("resolve"),
-                    onResolveClick = { viewModel.resolveReminder(reminder.id) }
+                    onResolveClick = {
+                        viewModel.resolveReminder(reminder.id)
+                        editScope.offerUndo(editSnackbar, viewModel.t("reminderResolved"), viewModel.t("undo")) { viewModel.restoreReminder(reminder) }
+                    },
+                    modifier = Modifier.animateItem()
                 )
             }
         }
@@ -240,6 +251,32 @@ fun InventoryScreen(navController: NavController, viewModel: MessViewModel) {
         }
         }
     }
+    editingItem?.let { item ->
+        EditDialog(
+            title = viewModel.t("editItem"),
+            fields = listOf(
+                EditFieldSpec(viewModel.t("ingredient"), item.name),
+                EditFieldSpec(viewModel.t("quantity"), item.quantity.toBigDecimal().stripTrailingZeros().toPlainString(), KeyboardType.Number),
+                EditFieldSpec(viewModel.t("minimum"), item.minimum.toBigDecimal().stripTrailingZeros().toPlainString(), KeyboardType.Number),
+                EditFieldSpec(viewModel.t("unit"), item.unit)
+            ),
+            saveLabel = viewModel.t("saveChanges"), cancelLabel = viewModel.t("cancel"), deleteLabel = viewModel.t("delete"),
+            onDismiss = { editingItem = null },
+            onDelete = {
+                editingItem = null
+                viewModel.removeInventory(item.id)
+                editScope.offerUndo(editSnackbar, viewModel.t("itemRemoved"), viewModel.t("undo")) { viewModel.restoreInventory(item) }
+            }
+        ) { (name, qty, min, unit) ->
+            val q = qty.toAmountOrNull(allowZero = true)
+            val m = min.toAmountOrNull(allowZero = true)
+            when {
+                name.isBlank() -> viewModel.t("fieldRequired")
+                q == null || m == null -> viewModel.t("invalidNumber")
+                else -> { viewModel.updateInventory(item.copy(name = name, quantity = q, minimum = m, unit = unit.ifBlank { item.unit })); editingItem = null; null }
+            }
+        }
+    }
 }
 
 @Composable
@@ -249,7 +286,9 @@ fun InventoryRow(
     categoryLabel: String,
     minLabel: String,
     statusLabel: String,
-    onDeleteClick: () -> Unit,
+    editLabel: String,
+    onAdjust: (Double) -> Unit,
+    onEditClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val colors = BhojnifyTheme.colors
@@ -295,8 +334,17 @@ fun InventoryRow(
             )
             Badge(label = statusLabel, tone = if (low) BadgeTone.AMBER else BadgeTone.GREEN)
         }
-        IconButton(onClick = onDeleteClick) {
-            Icon(Icons.Default.Delete, null, tint = colors.mutedForeground, modifier = Modifier.size(17.dp))
+        // Quick daily stock changes without opening a form; edit/delete lives behind the pencil.
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            IconButton(onClick = { onAdjust(1.0) }, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Default.Add, "+1 ${item.unit}", tint = colors.primary, modifier = Modifier.size(18.dp))
+            }
+            IconButton(onClick = { onAdjust(-1.0) }, enabled = item.quantity > 0.0, modifier = Modifier.size(32.dp)) {
+                Icon(Icons.Default.Remove, "-1 ${item.unit}", tint = colors.primary, modifier = Modifier.size(18.dp))
+            }
+        }
+        IconButton(onClick = onEditClick) {
+            Icon(Icons.Default.Edit, editLabel, tint = colors.mutedForeground, modifier = Modifier.size(17.dp))
         }
     }
 }

@@ -62,6 +62,8 @@ import com.bhojnify.core.model.Customer
 import com.bhojnify.core.model.CustomerPaymentStatus
 import com.bhojnify.core.model.MessPlans
 import com.bhojnify.core.service.DateUtils
+import com.bhojnify.core.service.RenewalRules
+import androidx.compose.animation.animateContentSize
 import com.bhojnify.android.utils.PhotoStorage
 
 enum class CustomerFilter { ALL, ACTIVE, EXPIRING, EXPIRED, UNPAID }
@@ -170,6 +172,8 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
             Toast.makeText(context, viewModel.t("invalidDate"), Toast.LENGTH_SHORT).show()
         } else if (validity == null || validity <= 0 || maxLeave == null || maxLeave < 0) {
             Toast.makeText(context, viewModel.t("invalidNumber"), Toast.LENGTH_SHORT).show()
+        } else if (initialAmount.isNotBlank() && (initialAmount.trim().toDoubleOrNull()?.takeIf { it.isFinite() && it >= 0.0 } == null)) {
+            Toast.makeText(context, viewModel.t("invalidAmount"), Toast.LENGTH_SHORT).show()
         } else if (DateUtils.parseDate(cleanExpiry).isBefore(DateUtils.parseDate(cleanJoining))) {
             Toast.makeText(context, viewModel.t("expiryBeforeJoining"), Toast.LENGTH_SHORT).show()
         } else if (DateUtils.parseDate(cleanExpiry).isAfter(DateUtils.parseDate(DateUtils.addDays(cleanJoining, validity.toLong())))) {
@@ -809,7 +813,7 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
                             renewalMaxLeave = (customer.maxLeaveDays ?: state.policies.maxLeaveDays).toString()
                             renewalDuration = minOf(30, renewalValidity.toIntOrNull() ?: 30).toString()
                             renewalAmount = ""
-                            renewalStartDate = todayStr
+                            renewalStartDate = RenewalRules.defaultStart(customer, todayStr)
                         }
                     )
                 }
@@ -973,8 +977,8 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
                         )
                     }
 
-                    FormField(label = viewModel.t("joiningDate"), value = joiningDate, onValueChange = { joiningDate = it }, placeholder = "YYYY-MM-DD")
-                    FormField(label = viewModel.t("expiryDate"), value = expiryDate, onValueChange = { expiryDate = it }, placeholder = "YYYY-MM-DD")
+                    DateField(label = viewModel.t("joiningDate"), value = joiningDate, onValueChange = { joiningDate = it; onPlanSelect(selectedPlan) }, confirmLabel = viewModel.t("confirm"), cancelLabel = viewModel.t("cancel"))
+                    DateField(label = viewModel.t("expiryDate"), value = expiryDate, onValueChange = { expiryDate = it }, confirmLabel = viewModel.t("confirm"), cancelLabel = viewModel.t("cancel"))
                     FormField(label = viewModel.t("maxPlanValidity"), value = validityDays, onValueChange = { validityDays = it }, placeholder = "40", keyboardType = KeyboardType.Number)
                     FormField(label = viewModel.t("maxLeave"), value = maxLeaveDays, onValueChange = { maxLeaveDays = it }, placeholder = "10", keyboardType = KeyboardType.Number)
                     FormField(
@@ -1014,9 +1018,10 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
                             onClick = { showAddDialog = false },
                             modifier = Modifier.weight(1f).height(46.dp),
                             colors = ButtonDefaults.buttonColors(containerColor = colors.secondary, contentColor = colors.foreground),
-                            shape = RoundedCornerShape(13.dp)
+                            shape = RoundedCornerShape(13.dp),
+                            contentPadding = PaddingValues(horizontal = 6.dp)
                         ) {
-                            Text(text = viewModel.t("cancel"), fontWeight = FontWeight.Bold)
+                            Text(text = viewModel.t("cancel"), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false)
                         }
                         Button(
                             onClick = handleCreateCustomer,
@@ -1209,7 +1214,7 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
                                 renewalMaxLeave = (customer.maxLeaveDays ?: state.policies.maxLeaveDays).toString()
                                 renewalDuration = minOf(30, renewalValidity.toIntOrNull() ?: 30).toString()
                                 renewalAmount = ""
-                                renewalStartDate = todayStr
+                                renewalStartDate = RenewalRules.defaultStart(customer, todayStr)
                                 selectedCustomerForDetails = null
                             },
                             modifier = Modifier.fillMaxWidth().height(44.dp),
@@ -1252,8 +1257,8 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
                     FormField(label = viewModel.t("customerName"), value = editName, onValueChange = { editName = it }, placeholder = viewModel.t("customerName"))
                     FormField(label = viewModel.t("customerPhone"), value = editPhone, onValueChange = { editPhone = it }, placeholder = viewModel.t("enterCustomerPhone"), keyboardType = KeyboardType.Phone)
                     FormField(label = viewModel.t("planName"), value = editPlan, onValueChange = { editPlan = it }, placeholder = viewModel.t("planName"))
-                    FormField(label = viewModel.t("joiningDate"), value = editJoiningDate, onValueChange = { editJoiningDate = it }, placeholder = "YYYY-MM-DD")
-                    FormField(label = viewModel.t("expiryDate"), value = editExpiryDate, onValueChange = { editExpiryDate = it }, placeholder = "YYYY-MM-DD")
+                    DateField(label = viewModel.t("joiningDate"), value = editJoiningDate, onValueChange = { editJoiningDate = it }, confirmLabel = viewModel.t("confirm"), cancelLabel = viewModel.t("cancel"))
+                    DateField(label = viewModel.t("expiryDate"), value = editExpiryDate, onValueChange = { editExpiryDate = it }, confirmLabel = viewModel.t("confirm"), cancelLabel = viewModel.t("cancel"))
                     Text(viewModel.t("paymentStatus"), fontSize = 13.sp, fontWeight = FontWeight.Bold, color = colors.foreground)
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         CustomerPaymentStatus.values().forEach { status ->
@@ -1264,7 +1269,7 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
                         }
                     }
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(onClick = { customerToEdit = null }, modifier = Modifier.weight(1f).height(46.dp), colors = ButtonDefaults.buttonColors(containerColor = colors.secondary, contentColor = colors.foreground), shape = RoundedCornerShape(13.dp)) { Text(viewModel.t("cancel"), fontWeight = FontWeight.Bold) }
+                        Button(onClick = { customerToEdit = null }, modifier = Modifier.weight(1f).height(46.dp), colors = ButtonDefaults.buttonColors(containerColor = colors.secondary, contentColor = colors.foreground), shape = RoundedCornerShape(13.dp), contentPadding = PaddingValues(horizontal = 6.dp)) { Text(viewModel.t("cancel"), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
                         Button(
                             onClick = {
                                 val cleanName = editName.trim()
@@ -1347,12 +1352,21 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
                     FormField(label = viewModel.t("amountReceived"), value = markPaidAmount, onValueChange = { markPaidAmount = it }, placeholder = viewModel.t("enterAmount"), keyboardType = KeyboardType.Number)
                     Text(viewModel.t("leaveBlankMarkPaid"), color = colors.mutedForeground, fontSize = 12.sp)
                     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(onClick = { showMarkPaidDialog = null }, modifier = Modifier.weight(1f).height(46.dp), colors = ButtonDefaults.buttonColors(containerColor = colors.secondary, contentColor = colors.foreground), shape = RoundedCornerShape(13.dp)) { Text(viewModel.t("cancel"), fontWeight = FontWeight.Bold) }
+                        Button(onClick = { showMarkPaidDialog = null }, modifier = Modifier.weight(1f).height(46.dp), colors = ButtonDefaults.buttonColors(containerColor = colors.secondary, contentColor = colors.foreground), shape = RoundedCornerShape(13.dp), contentPadding = PaddingValues(horizontal = 6.dp)) { Text(viewModel.t("cancel"), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
                         Button(
                             onClick = {
-                                viewModel.markCustomerPaid(customer.id, markPaidAmount.toDoubleOrNull())
-                                Toast.makeText(context, viewModel.t("markedPaid"), Toast.LENGTH_SHORT).show()
-                                showMarkPaidDialog = null
+                                val text = markPaidAmount.trim()
+                                val value = text.toDoubleOrNull()
+                                // Blank = mark paid without a payment entry. Anything else must be a real amount, not silently dropped.
+                                if (text.isNotEmpty() && (value == null || !value.isFinite() || value <= 0.0)) {
+                                    Toast.makeText(context, viewModel.t("invalidAmount"), Toast.LENGTH_SHORT).show()
+                                } else {
+                                    viewModel.markCustomerPaid(customer.id, value)
+                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                    Toast.makeText(context, viewModel.t("markedPaid"), Toast.LENGTH_SHORT).show()
+                                    markPaidAmount = ""
+                                    showMarkPaidDialog = null
+                                }
                             },
                             modifier = Modifier.weight(2f).height(46.dp), colors = ButtonDefaults.buttonColors(containerColor = colors.primary, contentColor = colors.primaryForeground), shape = RoundedCornerShape(13.dp)
                         ) {
@@ -1373,26 +1387,56 @@ fun CustomersScreen(navController: NavController, viewModel: MessViewModel) {
                     Text(viewModel.t("renewPlan"), color = colors.foreground, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                     Text(viewModel.t("renewCustomerPrompt", mapOf("name" to customer.name)), color = colors.mutedForeground, fontSize = 12.sp)
                     FormField(viewModel.t("renewalDuration"), renewalDuration, { renewalDuration = it }, "30", KeyboardType.Number)
-                    FormField(viewModel.t("renewalStartDate"), renewalStartDate, { renewalStartDate = it }, "YYYY-MM-DD")
+                    DateField(label = viewModel.t("renewalStartDate"), value = renewalStartDate, onValueChange = { renewalStartDate = it }, confirmLabel = viewModel.t("confirm"), cancelLabel = viewModel.t("cancel"))
+                    // Live result so the owner sees exactly what a back-dated or early renewal does.
+                    val previewDuration = renewalDuration.toLongOrNull()?.takeIf { it > 0 }
+                    if (previewDuration != null && isValidDate(renewalStartDate)) {
+                        val preview = RenewalRules.preview(renewalStartDate.trim(), previewDuration, todayStr)
+                        val problem = RenewalRules.validate(customer, renewalStartDate.trim(), previewDuration, todayStr)
+                        val usedDays = DateUtils.daysBetween(renewalStartDate.trim(), todayStr)
+                        Column(
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp))
+                                .background(if (problem != null) colors.destructive.copy(alpha = 0.12f) else colors.secondary)
+                                .animateContentSize().padding(12.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                if (problem != null) viewModel.t(problem.messageKey)
+                                else viewModel.t("renewalPreview", mapOf("date" to DateUtils.formatDate(preview.newExpiry, state.language), "days" to preview.daysLeft)),
+                                color = if (problem != null) colors.destructive else colors.primary, fontSize = 13.sp, fontWeight = FontWeight.Bold
+                            )
+                            if (problem == null && usedDays > 0) {
+                                Text(viewModel.t("renewalPastStart", mapOf("days" to usedDays)), color = colors.mutedForeground, fontSize = 12.sp)
+                            }
+                        }
+                    }
                     FormField(viewModel.t("maxPlanValidity"), renewalValidity, { renewalValidity = it }, "40", KeyboardType.Number)
                     FormField(viewModel.t("maxLeave"), renewalMaxLeave, { renewalMaxLeave = it }, "10", KeyboardType.Number)
                     FormField(viewModel.t("optionalAmount"), renewalAmount, { renewalAmount = it }, viewModel.t("optionalAmount"), KeyboardType.Number)
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                        Button(onClick = { renewCustomer = null }, Modifier.weight(1f).height(46.dp), colors = ButtonDefaults.buttonColors(containerColor = colors.secondary, contentColor = colors.foreground), shape = RoundedCornerShape(13.dp)) { Text(viewModel.t("cancel")) }
+                        Button(onClick = { renewCustomer = null }, Modifier.weight(1f).height(46.dp), colors = ButtonDefaults.buttonColors(containerColor = colors.secondary, contentColor = colors.foreground), shape = RoundedCornerShape(13.dp), contentPadding = PaddingValues(horizontal = 6.dp)) { Text(viewModel.t("cancel"), fontWeight = FontWeight.Bold, maxLines = 1, softWrap = false) }
                         Button(onClick = {
                             val duration = renewalDuration.toLongOrNull()
                             val validity = renewalValidity.toIntOrNull()
                             val leaveDays = renewalMaxLeave.toIntOrNull()
-                            if (duration == null || validity == null || leaveDays == null || duration <= 0 || duration > validity || !isValidDate(renewalStartDate)) {
+                            val amountText = renewalAmount.trim()
+                            val amountValue = amountText.toDoubleOrNull()
+                            if (duration == null || validity == null || leaveDays == null || duration <= 0 || duration > validity || leaveDays < 0 || !isValidDate(renewalStartDate)) {
                                 Toast.makeText(context, viewModel.t("renewalInvalid"), Toast.LENGTH_SHORT).show()
+                            } else if (amountText.isNotEmpty() && (amountValue == null || !amountValue.isFinite() || amountValue < 0.0)) {
+                                Toast.makeText(context, viewModel.t("invalidAmount"), Toast.LENGTH_SHORT).show()
+                            } else if (RenewalRules.validate(customer, renewalStartDate.trim(), duration, todayStr) != null) {
+                                Toast.makeText(context, viewModel.t(RenewalRules.validate(customer, renewalStartDate.trim(), duration, todayStr)!!.messageKey), Toast.LENGTH_LONG).show()
                             } else {
                                 val previous = customer
-                                viewModel.renewCustomerPlan(customer.id, duration, renewalAmount.toDoubleOrNull(), validity, leaveDays, renewalStartDate.trim())
+                                val paymentId = viewModel.renewCustomerPlan(customer.id, duration, renewalAmount.toDoubleOrNull(), validity, leaveDays, renewalStartDate.trim())
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                 renewCustomer = null
                                 scope.launch {
                                     val result = snackbarHostState.showSnackbar(message = viewModel.t("planRenewedFor", mapOf("name" to customer.name)), actionLabel = viewModel.t("undo"), duration = SnackbarDuration.Short)
                                     if (result == SnackbarResult.ActionPerformed) {
-                                        viewModel.updateCustomer(previous.id, previous)
+                                        // Undo must also drop the renewal payment, or revenue stays inflated.
+                                        viewModel.undoRenewal(previous, paymentId)
                                         snackbarHostState.showSnackbar(viewModel.t("planRenewalUndone"))
                                     }
                                 }

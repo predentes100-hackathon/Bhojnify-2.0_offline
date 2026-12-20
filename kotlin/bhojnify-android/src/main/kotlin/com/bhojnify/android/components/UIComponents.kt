@@ -12,7 +12,24 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.Person
 import androidx.compose.material3.*
 import androidx.compose.animation.core.*
+import androidx.compose.animation.animateContentSize
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.togetherWith
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.geometry.Offset
@@ -89,8 +106,7 @@ fun Header(
                     .clip(CircleShape)
                     .background(colors.card)
                     .border(1.dp, colors.border, CircleShape)
-                    .semantics { role = Role.Button }
-                    .clickable { onActionClick() },
+                    .tappable(onClick = onActionClick),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -132,7 +148,9 @@ fun SectionHeading(
                     color = colors.primary,
                     fontSize = 13.sp
                 ),
-                modifier = Modifier.clickable { onActionClick?.invoke() }
+                modifier = Modifier
+                    .defaultMinSize(minHeight = 44.dp)
+                    .tappable(enabled = onActionClick != null) { onActionClick?.invoke() }
             )
         }
     }
@@ -146,12 +164,15 @@ fun Badge(
     tone: BadgeTone = BadgeTone.GREEN
 ) {
     val colors = BhojnifyTheme.colors
-    val (bg, fg) = when (tone) {
+    val (bgTarget, fgTarget) = when (tone) {
         BadgeTone.GREEN -> colors.secondary to colors.primary
         BadgeTone.AMBER -> colors.accent to colors.accentForeground
         BadgeTone.RED -> colors.destructive to colors.destructiveForeground
         BadgeTone.GRAY -> colors.muted to colors.mutedForeground
     }
+    // Status changes (Pending -> Approved) cross-fade colour instead of snapping.
+    val bg by animateColorAsState(bgTarget, tween(Motion.MEDIUM), label = "badge_bg")
+    val fg by animateColorAsState(fgTarget, tween(Motion.MEDIUM), label = "badge_fg")
 
     Box(
         modifier = Modifier
@@ -160,14 +181,20 @@ fun Badge(
             .border(1.dp, fg.copy(alpha = 0.18f), RoundedCornerShape(99.dp))
             .padding(horizontal = 10.dp, vertical = 6.dp)
     ) {
-        Text(
-            text = label,
-            style = MaterialTheme.typography.labelMedium.copy(
-                color = fg,
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold
+        AnimatedContent(
+            targetState = label,
+            transitionSpec = { fadeIn(tween(160)) togetherWith fadeOut(tween(100)) },
+            label = "badge_label"
+        ) { animatedLabel ->
+            Text(
+                text = animatedLabel,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    color = fg,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold
+                )
             )
-        )
+        }
     }
 }
 
@@ -177,6 +204,7 @@ fun PrimaryButton(
     icon: ImageVector? = null,
     secondary: Boolean = false,
     disabled: Boolean = false,
+    loading: Boolean = false,
     modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
@@ -184,11 +212,18 @@ fun PrimaryButton(
     val bg = if (secondary) colors.secondary else colors.primary
     val fg = if (secondary) colors.secondaryForeground else colors.primaryForeground
     val borderColor = if (secondary) colors.border else colors.primary
+    val interaction = remember { MutableInteractionSource() }
+    val haptics = LocalHapticFeedback.current
 
     Button(
-        onClick = onClick,
-        enabled = !disabled,
+        onClick = {
+            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+            onClick()
+        },
+        enabled = !disabled && !loading,
+        interactionSource = interaction,
         modifier = modifier
+            .pressScale(interaction)
             .fillMaxWidth()
             .defaultMinSize(minHeight = 52.dp),
         contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
@@ -205,7 +240,19 @@ fun PrimaryButton(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.Center
         ) {
-            if (icon != null) {
+            AnimatedVisibility(
+                visible = loading,
+                enter = fadeIn(tween(120)) + scaleIn(tween(120)),
+                exit = fadeOut(tween(80))
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(16.dp),
+                    strokeWidth = 2.dp,
+                    color = fg
+                )
+                Spacer(modifier = Modifier.width(6.dp))
+            }
+            if (!loading && icon != null) {
                 Icon(
                     imageVector = icon,
                     contentDescription = null,
@@ -214,8 +261,13 @@ fun PrimaryButton(
                 )
                 Spacer(modifier = Modifier.width(6.dp))
             }
-            Text(
-                text = label,
+            AnimatedContent(
+                targetState = if (loading) "…" else label,
+                transitionSpec = { fadeIn(tween(120)) togetherWith fadeOut(tween(80)) },
+                label = "button_label"
+            ) { buttonLabel ->
+                Text(
+                text = buttonLabel,
                 maxLines = 1,
                 softWrap = false,
                 overflow = TextOverflow.Ellipsis,
@@ -223,7 +275,8 @@ fun PrimaryButton(
                     color = fg,
                     fontSize = 13.sp
                 )
-            )
+                )
+            }
         }
     }
 }
@@ -243,8 +296,7 @@ fun IconTile(
             .clip(RoundedCornerShape(16.dp))
             .background(colors.card)
             .border(1.dp, colors.border, RoundedCornerShape(16.dp))
-            .semantics { role = Role.Button }
-            .clickable { onClick() }
+            .tappable(onClick = onClick)
             .padding(horizontal = 8.dp, vertical = 12.dp),
         contentAlignment = Alignment.Center
     ) {
@@ -285,7 +337,8 @@ fun StatCard(
     value: String,
     detail: String? = null,
     tone: BadgeTone = BadgeTone.GREEN,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null
 ) {
     val colors = BhojnifyTheme.colors
     val (bg, fg) = when (tone) {
@@ -297,8 +350,10 @@ fun StatCard(
     Box(
         modifier = modifier
             .height(112.dp)
+            .then(if (onClick != null) Modifier.tappable(onClick = onClick) else Modifier)
             .clip(RoundedCornerShape(22.dp))
             .background(bg)
+            .animateContentSize(animationSpec = tween(220, easing = FastOutSlowInEasing))
             .padding(14.dp)
     ) {
         Column(
@@ -313,14 +368,24 @@ fun StatCard(
                     fontWeight = FontWeight.Bold
                 )
             )
-            Text(
-                text = value,
-                style = MaterialTheme.typography.displaySmall.copy(
-                    color = fg,
-                    fontSize = 26.sp,
-                    letterSpacing = (-0.5).sp
+            AnimatedContent(
+                targetState = value,
+                // Numbers roll upward when they change, so the owner notices the update.
+                transitionSpec = {
+                    (slideInVertically(tween(Motion.MEDIUM)) { it / 2 } + fadeIn(tween(Motion.MEDIUM))) togetherWith
+                        (slideOutVertically(tween(Motion.FAST)) { -it / 2 } + fadeOut(tween(Motion.FAST)))
+                },
+                label = "stat_value"
+            ) { animatedValue ->
+                Text(
+                    text = animatedValue,
+                    style = MaterialTheme.typography.displaySmall.copy(
+                        color = fg,
+                        fontSize = 26.sp,
+                        letterSpacing = (-0.5).sp
+                    )
                 )
-            )
+            }
             if (detail != null) {
                 Text(
                     text = detail,
@@ -350,8 +415,10 @@ fun RowItem(
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .clickable(enabled = onClick != null) { onClick?.invoke() }
-            .padding(vertical = 14.dp),
+            .animateContentSize(animationSpec = tween(180, easing = FastOutSlowInEasing))
+            .defaultMinSize(minHeight = 56.dp)
+            .tappable(enabled = onClick != null, haptic = false) { onClick?.invoke() }
+            .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
@@ -413,8 +480,10 @@ fun FormField(
     modifier: Modifier = Modifier
 ) {
     val colors = BhojnifyTheme.colors
+    var shakes by remember { mutableIntStateOf(0) }
+    LaunchedEffect(isError) { if (isError) shakes++ }
     Column(
-        modifier = modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth().shakeOn(shakes),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         if (label.isNotBlank()) {
@@ -466,8 +535,10 @@ fun EmptyState(
     detail: String
 ) {
     val colors = BhojnifyTheme.colors
+    val appear = rememberEntrance()
     Box(
         modifier = Modifier
+            .entrance(appear)
             .fillMaxWidth()
             .clip(RoundedCornerShape(18.dp))
             .background(colors.card)

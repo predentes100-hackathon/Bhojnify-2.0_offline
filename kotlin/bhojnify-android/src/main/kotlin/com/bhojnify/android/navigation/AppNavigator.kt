@@ -1,6 +1,14 @@
 package com.bhojnify.android.navigation
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Home
 import androidx.compose.material.icons.filled.Person
@@ -31,6 +39,20 @@ sealed class BottomNavItem(val route: String, val icon: ImageVector, val labelKe
     object Home : BottomNavItem(Routes.HOME, Icons.Default.Home, "home")
     object Admin : BottomNavItem(Routes.ADMIN, Icons.Default.Settings, "admin")
     object Profile : BottomNavItem(Routes.PROFILE, Icons.Default.Person, "profile")
+}
+
+/**
+ * Home is the start destination, so "going to the Home tab" means popping back to it. Restoring Home's saved
+ * stack instead could bring back a screen pushed on top of it (e.g. Profile opened from a header), which made
+ * the Home tab appear to do nothing.
+ */
+private fun navigateToTab(navController: NavHostController, route: String) {
+    if (route == Routes.HOME && navController.popBackStack(Routes.HOME, inclusive = false)) return
+    navController.navigate(route) {
+        popUpTo(navController.graph.startDestinationId) { saveState = true }
+        launchSingleTop = true
+        restoreState = route != Routes.HOME
+    }
 }
 
 @OptIn(ExperimentalLayoutApi::class)
@@ -65,7 +87,12 @@ fun AppNavigator(
         NavHost(
             navController = navController,
             startDestination = startDestination,
-            modifier = modifier
+            modifier = modifier,
+            // Short shared-axis motion: forward slides in from the right, back reverses it.
+            enterTransition = { fadeIn(tween(220)) + slideInHorizontally(tween(260)) { it / 8 } },
+            exitTransition = { fadeOut(tween(140)) },
+            popEnterTransition = { fadeIn(tween(220)) + slideInHorizontally(tween(260)) { -it / 8 } },
+            popExitTransition = { fadeOut(tween(140)) + slideOutHorizontally(tween(220)) { it / 8 } }
         ) {
             composable(Routes.ONBOARDING) { OnboardingScreen(navController, viewModel) }
             composable(Routes.HOME) { HomeScreen(navController, viewModel) }
@@ -99,13 +126,7 @@ fun AppNavigator(
                                     icon = { Icon(item.icon, contentDescription = labelText) },
                                     label = { Text(labelText) },
                                     selected = currentRoute == item.route,
-                                    onClick = {
-                                        navController.navigate(item.route) {
-                                            popUpTo(navController.graph.startDestinationId) { saveState = true }
-                                            launchSingleTop = true
-                                            restoreState = true
-                                        }
-                                    }
+                                    onClick = { navigateToTab(navController, item.route) }
                                 )
                             }
                         }
@@ -120,8 +141,8 @@ fun AppNavigator(
                     contentAlignment = Alignment.TopCenter
                 ) {
                     Column {
-                        if (persistError != null) {
-                            Snackbar(modifier = Modifier.padding(8.dp), action = { TextButton(onClick = { viewModel.retryPersist() }) { Text(viewModel.t("retry")) } }) { Text(persistError!!) }
+                        AnimatedVisibility(visible = persistError != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                            Snackbar(modifier = Modifier.padding(8.dp), action = { TextButton(onClick = { viewModel.retryPersist() }) { Text(viewModel.t("retry")) } }) { Text(persistError.orEmpty()) }
                         }
                         Box(
                         modifier = Modifier
@@ -153,20 +174,14 @@ fun AppNavigator(
                                     icon = { Icon(item.icon, contentDescription = labelText) },
                                     label = { Text(labelText) },
                                     selected = currentRoute == item.route,
-                                    onClick = {
-                                        navController.navigate(item.route) {
-                                            popUpTo(navController.graph.startDestinationId) { saveState = true }
-                                            launchSingleTop = true
-                                            restoreState = true
-                                        }
-                                    }
+                                    onClick = { navigateToTab(navController, item.route) }
                                 )
                             }
                         }
                     }
                     Column {
-                        if (persistError != null) {
-                            Snackbar(modifier = Modifier.padding(8.dp), action = { TextButton(onClick = { viewModel.retryPersist() }) { Text(viewModel.t("retry")) } }) { Text(persistError!!) }
+                        AnimatedVisibility(visible = persistError != null, enter = expandVertically() + fadeIn(), exit = shrinkVertically() + fadeOut()) {
+                            Snackbar(modifier = Modifier.padding(8.dp), action = { TextButton(onClick = { viewModel.retryPersist() }) { Text(viewModel.t("retry")) } }) { Text(persistError.orEmpty()) }
                         }
                         Box(
                         modifier = Modifier
